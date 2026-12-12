@@ -1,0 +1,354 @@
+<GUIItems>
+	<!-- Realistic Ammo Count: Primary Reserve Control (108x34, clean black & white monochrome) -->
+	<Item name="#rac_pri_reserve" sizeX="108" sizeY="34" hidden="true">
+		<!-- Pure dark background + crisp white 2px outer border -->
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="34" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<!-- Crisp 1px white vertical dividers -->
+		<StaticImage origin="-20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<!-- Center reserve count -->
+		<StaticText name="#rac_pri_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Primary reserve mags / shells (Shift+Click +/- for shell step)"/>
+
+		<!-- [-] button (listed after StaticImages so clicks hit cleanly on top) -->
+		<Button name="#rac_pri_minus" origin="-36 0" sizeX="32" sizeY="30" tooltip="Remove reserve mag / shell">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_pri_minus"/>
+			</OnClick>
+		</Button>
+
+		<!-- [+] button -->
+		<Button name="#rac_pri_plus" origin="36 0" sizeX="32" sizeY="30" tooltip="Add reserve mag / shell">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_pri_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: Underbarrel GL 40mm Control (108x34, bottom-left of Primary card, UBGL weapons only) -->
+	<Item name="#rac_gl_reserve" sizeX="108" sizeY="34" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="34" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_gl_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Underbarrel GL reserve 40mm rounds (0-12, on top of 1 loaded)"/>
+
+		<Button name="#rac_gl_minus" origin="-36 0" sizeX="32" sizeY="30" tooltip="Remove 40mm GL round">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_gl_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_gl_plus" origin="36 0" sizeX="32" sizeY="30" tooltip="Add 40mm GL round">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_gl_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: Secondary Reserve Control (108x34, clean black & white monochrome) -->
+	<Item name="#rac_sec_reserve" sizeX="108" sizeY="34" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="34" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -16">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="108" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="53 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="34" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="20 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="30" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_sec_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Secondary reserve mags / shells (Shift+Click +/- for shell step)"/>
+
+		<Button name="#rac_sec_minus" origin="-36 0" sizeX="32" sizeY="30" tooltip="Remove reserve mag / shell">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sec_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_sec_plus" origin="36 0" sizeX="32" sizeY="30" tooltip="Add reserve mag / shell">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="32" sizeY="30" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sec_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: UtilityPouch1 Control (100x30, centered bottom of card) -->
+	<Item name="#rac_up1_reserve" sizeX="100" sizeY="30" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="30" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_up1_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Utility Pouch 1 item count"/>
+
+		<Button name="#rac_up1_minus" origin="-33 0" sizeX="28" sizeY="26" tooltip="Remove item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_up1_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_up1_plus" origin="33 0" sizeX="28" sizeY="26" tooltip="Add item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_up1_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: UtilityPouch2 Control (100x30, centered bottom of card) -->
+	<Item name="#rac_up2_reserve" sizeX="100" sizeY="30" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="30" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_up2_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Utility Pouch 2 item count"/>
+
+		<Button name="#rac_up2_minus" origin="-33 0" sizeX="28" sizeY="26" tooltip="Remove item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_up2_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_up2_plus" origin="33 0" sizeX="28" sizeY="26" tooltip="Add item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_up2_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: SupportGear1 Control (100x30, centered bottom of card) -->
+	<Item name="#rac_sg1_reserve" sizeX="100" sizeY="30" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="30" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_sg1_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Support Gear 1 item count"/>
+
+		<Button name="#rac_sg1_minus" origin="-33 0" sizeX="28" sizeY="26" tooltip="Remove item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg1_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_sg1_plus" origin="33 0" sizeX="28" sizeY="26" tooltip="Add item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg1_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- In-Mission HUD Reserve Readout Pool (16 trooper slots, 14-char capacity each) -->
+	<StaticText name="#rac_hud_res_0"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_1"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_2"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_3"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_4"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_5"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_6"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_7"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_8"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_9"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_10" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_11" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_12" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_13" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_14" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+	<StaticText name="#rac_hud_res_15" origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
+</GUIItems>

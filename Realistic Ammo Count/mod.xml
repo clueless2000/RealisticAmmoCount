@@ -1,0 +1,11 @@
+<Mod
+	title="Realistic Ammo Count"
+	description="Replaces unlimited Primary &amp; Secondary reserve ammo with finite, per-trooper customizable magazine and shell counts, plus customizable counts for UBGLs, Utility Pouches, and Support Gear 1 (explosives, handhelds excluding glowsticks, standalone GLs, and rocket launchers), with live Mobility &amp; Concealment impact. Requires dk2ml 2.0.2+; era's UI Enhancements recommended (UI layout tailored for it)."
+	image="mod_image.jpg"
+	author="Local"
+	tags="Gameplay,Realism"
+	changeNotes="1.2.2: Added Set to Default buttons for all Modloader sliders, fixed 1-loaded + N-reserve for all launchers, UtilityPouch1/2 and SupportGear1 counters, radial wheel &amp; deployment hover card sync, and live Mobility/Concealment bar updates."
+	languageMod=""
+	gameVersion="114"
+	version="1.2.2"
+/>
