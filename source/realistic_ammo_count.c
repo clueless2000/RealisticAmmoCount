@@ -47,7 +47,7 @@
 #include "dk2ml/dk2ml.h"
 
 #define MOD_NAME "Realistic Ammo Count"
-#define MOD_VERSION "1.2.2"
+#define MOD_VERSION "1.2.1"
 #define MOD_AUTHOR "Local"
 #define MOD_GAME_VERSION 114u
 
@@ -69,6 +69,10 @@ DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, MOD_NAME, MOD_VERSION, MOD_AUTHOR, "", 
 
 #define BASELINE_PRIMARY_MAGS 5
 #define BASELINE_SECONDARY_MAGS 3
+#define BASELINE_PRIMARY_REF_MAG 30
+#define BASELINE_SECONDARY_REF_MAG 15
+#define BASELINE_PRIMARY_ROUNDS (BASELINE_PRIMARY_MAGS * BASELINE_PRIMARY_REF_MAG)
+#define BASELINE_SECONDARY_ROUNDS (BASELINE_SECONDARY_MAGS * BASELINE_SECONDARY_REF_MAG)
 #define BASELINE_SHELLS 16
 
 #define RAC_WIDGET_W 108.0f
@@ -99,7 +103,6 @@ typedef void* (*FnGetType)(const void* self);
 typedef void (*FnFirearmCancelReload)(void* firearm);
 typedef bool (*FnStaticTextChangeText)(void* staticText, const char* text);
 typedef void (*FnHumanUpdateConcealment)(void* humanServer);
-typedef void (*FnInvGetMobilityModifiers)(const void* invServer, void* outMobMod);
 typedef const void* (*FnObjLibGetEqpByHash)(const void* objLib, uint32_t hash);
 typedef const void* (*FnObjLibGetEqpByName)(const void* objLib, const char* name);
 typedef bool (*FnCustomizeOnEvent)(void* gameGui, uint32_t eventId, const void* params);
@@ -117,6 +120,8 @@ static int g_optDefaultSecondaryMags = 3;   /* 0..8 */
 static int g_optDefaultShells = 16;         /* 0..48 */
 static int g_optShellShiftStep = 4;         /* 2..12 */
 static bool g_optShowHudReserve = true;
+static bool g_optMobImpact = false;         /* opt-in: apply mod's mobility penalties & bonuses */
+static bool g_optConcealImpact = false;     /* opt-in: apply mod's concealment penalties & bonuses */
 
 /* Per-item Mobility (% move speed) & Concealment impact sliders */
 static float g_optMobPerPriMag    = 1.0f;   /* 0.0..5.0% per primary mag */
@@ -148,7 +153,6 @@ static void** g_ppHumanClientType = NULL;
 static FnFirearmCancelReload g_fnFirearmCancelReload = NULL;
 static FnStaticTextChangeText g_fnStaticTextChangeText = NULL;
 static FnHumanUpdateConcealment g_fnHumanUpdateConcealmentCall = NULL;
-static FnInvGetMobilityModifiers g_fnInvGetMobilityModifiersCall = NULL;
 static FnObjLibGetEqpByHash g_fnObjLibGetEqpByHash = NULL;
 static FnObjLibGetEqpByName g_fnObjLibGetEqpByName = NULL;
 static FnCustomizeOnEvent g_fnCustomizeOnEventCall = NULL;
@@ -179,7 +183,6 @@ static uint32_t g_mobHookCalls = 0;
 static int32_t g_offEntityPool = -1;
 static int32_t g_offEntityId = -1;
 static int32_t g_offHumanServerType = -1;
-static int32_t g_offHumanServerMobility = -1;
 static int32_t g_offMobModMove = -1;
 static int32_t g_offMobModTurn = -1;
 static int32_t g_offHumanServerInventory = -1;
@@ -834,6 +837,8 @@ static void load_settings(void) {
     g_optDefaultShells = clamp_int((int)GetPrivateProfileIntW(L"General", L"default_shells", 16, g_iniPath), 0, MAX_RESERVE_SHELLS);
     g_optShellShiftStep = clamp_int((int)GetPrivateProfileIntW(L"General", L"shell_shift_step", 4, g_iniPath), 2, 12);
     g_optShowHudReserve = GetPrivateProfileIntW(L"General", L"show_hud_reserve", 1, g_iniPath) != 0;
+    g_optMobImpact      = GetPrivateProfileIntW(L"General", L"enable_mobility_impact", 0, g_iniPath) != 0;
+    g_optConcealImpact  = GetPrivateProfileIntW(L"General", L"enable_concealment_impact", 0, g_iniPath) != 0;
 
     g_optMobPerPriMag        = read_ini_float(L"mob_per_pri_mag",   1.0f,  0.0f, 5.0f);
     g_optMobPerSecMag        = read_ini_float(L"mob_per_sec_mag",   0.5f,  0.0f, 3.0f);
@@ -894,6 +899,8 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"General", L"shell_shift_step", numBuf, g_iniPath);
 
     WritePrivateProfileStringW(L"General", L"show_hud_reserve", g_optShowHudReserve ? L"1" : L"0", g_iniPath);
+    WritePrivateProfileStringW(L"General", L"enable_mobility_impact", g_optMobImpact ? L"1" : L"0", g_iniPath);
+    WritePrivateProfileStringW(L"General", L"enable_concealment_impact", g_optConcealImpact ? L"1" : L"0", g_iniPath);
 
     write_ini_float(L"mob_per_pri_mag",   g_optMobPerPriMag);
     write_ini_float(L"mob_per_sec_mag",   g_optMobPerSecMag);
@@ -997,24 +1004,34 @@ static void on_reset_slider_default(const DK2ML_Option* option, void* user) {
 
 /* --- Mobility & Concealment Delta Formulas (Per-Mag / Per-Shell / Per-GL Sliders) --- */
 
-static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int priCount,
+static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int priCount, int priMagSize,
                                               bool hasGl, int nativeGlMax, int glCount,
-                                              bool hasSec, bool secCyclic, int secCount,
+                                              bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                               const GearItemKind gearKinds[3],
                                               const int gearNative[3],
                                               const int gearCounts[3]) {
-    if (!g_optEnabled) return 0;
+    if (!g_optEnabled || !g_optMobImpact) return 0;
     float delta = 0.0f;
     if (hasPri) {
-        if (priCyclic) delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
-        else           delta -= (float)(priCount - BASELINE_PRIMARY_MAGS) * g_optMobPerPriMag;
+        if (priCyclic) {
+            delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
+        } else {
+            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+            delta -= eqMags * g_optMobPerPriMag;
+        }
     }
     if (hasGl && nativeGlMax > 0) {
         delta -= (float)(glCount - nativeGlMax) * g_optMobPerGl;
     }
     if (hasSec) {
-        if (secCyclic) delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
-        else           delta -= (float)(secCount - BASELINE_SECONDARY_MAGS) * g_optMobPerSecMag;
+        if (secCyclic) {
+            delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
+        } else {
+            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            delta -= eqMags * g_optMobPerSecMag;
+        }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
@@ -1026,24 +1043,34 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
     return (delta >= 0.0f) ? (int)(delta + 0.5f) : (int)(delta - 0.5f);
 }
 
-static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, int priCount,
+static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, int priCount, int priMagSize,
                                                    bool hasGl, int nativeGlMax, int glCount,
-                                                   bool hasSec, bool secCyclic, int secCount,
+                                                   bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                                    const GearItemKind gearKinds[3],
                                                    const int gearNative[3],
                                                    const int gearCounts[3]) {
-    if (!g_optEnabled) return 0.0f;
+    if (!g_optEnabled || !g_optConcealImpact) return 0.0f;
     float delta = 0.0f;
     if (hasPri) {
-        if (priCyclic) delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        else           delta -= (float)(priCount - BASELINE_PRIMARY_MAGS) * g_optConcealPerPriMag;
+        if (priCyclic) {
+            delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
+        } else {
+            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+            delta -= eqMags * g_optConcealPerPriMag;
+        }
     }
     if (hasGl && nativeGlMax > 0) {
         delta -= (float)(glCount - nativeGlMax) * g_optConcealPerGl;
     }
     if (hasSec) {
-        if (secCyclic) delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        else           delta -= (float)(secCount - BASELINE_SECONDARY_MAGS) * g_optConcealPerSecMag;
+        if (secCyclic) {
+            delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
+        } else {
+            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            delta -= eqMags * g_optConcealPerSecMag;
+        }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
@@ -1110,11 +1137,11 @@ static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* tro
 
 static void refresh_human_server_mobility_and_concealment(void* humanServer) {
     if (!humanServer || !g_optEnabled) return;
-    if (g_fnInvGetMobilityModifiersCall) {
-        const void* inv = (const uint8_t*)humanServer + g_offHumanServerInventory;
-        void* mobModOut = (uint8_t*)humanServer + g_offHumanServerMobility;
-        g_fnInvGetMobilityModifiersCall(inv, mobModOut);
-    }
+    /* Do NOT write Inventory_Server::GetMobilityModifiers into Human_Server::m_mobilityModifers:
+     * m_mobilityModifers is the additive sprint/buff slot (added on top of GetMobilityModifiers
+     * inside Human_Server::GetDefaultMoveSpeed), so writing inventory penalties there doubles
+     * gear weight penalties on spawn until sprinting resets it. hook_inv_get_mobility_post
+     * already applies our mobility delta live on every GetMobilityModifiers query. */
     if (g_fnHumanUpdateConcealmentCall) {
         g_fnHumanUpdateConcealmentCall(humanServer);
     }
@@ -1440,13 +1467,14 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     void* sec = eqpSlots[g_slotSecondary];
 
     bool hasPri = false, priCyclic = false, hasGl = false;
-    int priCount = 0, nativeGlMax = 0, glCount = 0;
+    int priCount = 0, priMagSize = 0, nativeGlMax = 0, glCount = 0;
     if (pri) {
         const void* tmpl = *(const void* const*)((const uint8_t*)pri + g_offEqpTemplate);
         int32_t magSz = (int32_t)(*(const uint16_t*)((const uint8_t*)pri + g_offFirearmMagSize));
         if (magSz <= 0 && tmpl) magSz = template_get_mag_size(tmpl);
         if (tmpl && *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) == (int32_t)g_eqpTypeFirearm && magSz > 0) {
             hasPri = true;
+            priMagSize = magSz;
             priCyclic = template_is_cyclic_reload(pri) || template_is_cyclic_reload(tmpl);
             priCount = get_trooper_reserve_count(name, true, priCyclic);
             int32_t glDef = 0;
@@ -1459,13 +1487,14 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     }
 
     bool hasSec = false, secCyclic = false;
-    int secCount = 0;
+    int secCount = 0, secMagSize = 0;
     if (sec) {
         const void* tmpl = *(const void* const*)((const uint8_t*)sec + g_offEqpTemplate);
         int32_t magSz = (int32_t)(*(const uint16_t*)((const uint8_t*)sec + g_offFirearmMagSize));
         if (magSz <= 0 && tmpl) magSz = template_get_mag_size(tmpl);
         if (tmpl && *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) == (int32_t)g_eqpTypeFirearm && magSz > 0) {
             hasSec = true;
+            secMagSize = magSz;
             secCyclic = template_is_cyclic_reload(sec) || template_is_cyclic_reload(tmpl);
             secCount = get_trooper_reserve_count(name, false, secCyclic);
         }
@@ -1488,10 +1517,10 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts);
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts);
     }
 }
 
@@ -1881,10 +1910,10 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts);
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts);
     }
 }
 
@@ -2942,7 +2971,6 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("Firearm::Update", &g_fnFirearmUpdate)) return false;
     if (!req_sym("Firearm::IsMagazineFull", &g_fnFirearmIsMagazineFull)) return false;
     if (!req_sym("Inventory_Server::GetMobilityModifiers", &g_fnInvGetMobilityModifiers)) return false;
-    g_fnInvGetMobilityModifiersCall = (FnInvGetMobilityModifiers)g_fnInvGetMobilityModifiers;
     if (!req_sym("Human_Server::UpdateConcealmentFactor", &g_fnHumanUpdateConcealment)) return false;
     g_fnHumanUpdateConcealmentCall = (FnHumanUpdateConcealment)g_fnHumanUpdateConcealment;
     if (!req_sym("EquipmentHelpers::GetTotalMobilityPercent", &g_fnEqpGetTotalMobilityPct)) return false;
@@ -2964,7 +2992,6 @@ static bool resolve_all_bindings(void) {
     if (!req_field("Entity_Common", "m_id", &g_offEntityId)) return false;
 
     if (!req_field("Human_Server", "m_humanType", &g_offHumanServerType)) return false;
-    if (!req_field("Human_Server", "m_mobilityModifers", &g_offHumanServerMobility)) return false;
     if (!req_field("sMobilityModifiers", "moveSpeedModifierPercent", &g_offMobModMove)) return false;
     if (!req_field("sMobilityModifiers", "turnSpeedModifierPercent", &g_offMobModTurn)) return false;
     if (!req_field("Human_Server", "m_inventory", &g_offHumanServerInventory)) return false;
@@ -3179,28 +3206,36 @@ static bool register_options(void) {
         },
         {
             .structSize = sizeof(DK2ML_Option),
+            .type = DK2ML_OPTION_BOOL,
+            .label = "Enable Mobility Impact (Penalties & Bonuses)",
+            .tooltip = "OFF (default): mod does not modify Mobility (vanilla only). ON: applies the mod's per-item mobility penalties and bonuses.",
+            .value = &g_optMobImpact,
+            .onChange = on_option_changed,
+        },
+        {
+            .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Mobility per Primary Mag",
-            .tooltip = "Move speed % penalty per extra Primary magazine above baseline (and bonus per mag below baseline). 0.00% disables.",
+            .label = "Mobility per Primary Round",
+            .tooltip = "Move speed % penalty/bonus based on total reserve Primary rounds (e.g. 6x30rd = 3x60rd). Specifically, you can modify per 30 reserve rounds impact relative to the 150-round baseline. 0.00% disables.",
             .value = &g_optMobPerPriMag,
             .min = 0.0f,
             .max = 5.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_MOB_PRI_MAG, "Reset Mobility per Primary Mag to 1.00%."),
+        RAC_RESET_BTN(RESET_MOB_PRI_MAG, "Reset Mobility per Primary Round to 1.00% (per 30 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Mobility per Secondary Mag",
-            .tooltip = "Move speed % penalty per extra Secondary magazine above baseline (and bonus below baseline). 0.00% disables.",
+            .label = "Mobility per Secondary Round",
+            .tooltip = "Move speed % penalty/bonus based on total reserve Secondary rounds (e.g. 6x15rd = 3x30rd). Specifically, you can modify per 15 reserve rounds impact relative to the 45-round baseline. 0.00% disables.",
             .value = &g_optMobPerSecMag,
             .min = 0.0f,
             .max = 3.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_MOB_SEC_MAG, "Reset Mobility per Secondary Mag to 0.50%."),
+        RAC_RESET_BTN(RESET_MOB_SEC_MAG, "Reset Mobility per Secondary Round to 0.50% (per 15 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
@@ -3280,28 +3315,36 @@ static bool register_options(void) {
         },
         {
             .structSize = sizeof(DK2ML_Option),
+            .type = DK2ML_OPTION_BOOL,
+            .label = "Enable Concealment Impact (Penalties & Bonuses)",
+            .tooltip = "OFF (default): mod does not modify Concealment (vanilla only). ON: applies the mod's per-item concealment penalties and bonuses.",
+            .value = &g_optConcealImpact,
+            .onChange = on_option_changed,
+        },
+        {
+            .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Concealment per Primary Mag",
-            .tooltip = "Concealment penalty per extra Primary magazine above baseline (and bonus below baseline). 0.00 disables.",
+            .label = "Concealment per Primary Round",
+            .tooltip = "Concealment penalty/bonus based on total reserve Primary rounds (e.g. 6x30rd = 3x60rd). Specifically, you can modify per 30 reserve rounds impact relative to the 150-round baseline. 0.00 disables.",
             .value = &g_optConcealPerPriMag,
             .min = 0.0f,
             .max = 2.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_CONCEAL_PRI_MAG, "Reset Concealment per Primary Mag to 0.35."),
+        RAC_RESET_BTN(RESET_CONCEAL_PRI_MAG, "Reset Concealment per Primary Round to 0.35 (per 30 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Concealment per Secondary Mag",
-            .tooltip = "Concealment penalty per extra Secondary magazine above baseline (and bonus below baseline). 0.00 disables.",
+            .label = "Concealment per Secondary Round",
+            .tooltip = "Concealment penalty/bonus based on total reserve Secondary rounds (e.g. 6x15rd = 3x30rd). Specifically, you can modify per 15 reserve rounds impact relative to the 45-round baseline. 0.00 disables.",
             .value = &g_optConcealPerSecMag,
             .min = 0.0f,
             .max = 1.5f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_CONCEAL_SEC_MAG, "Reset Concealment per Secondary Mag to 0.15."),
+        RAC_RESET_BTN(RESET_CONCEAL_SEC_MAG, "Reset Concealment per Secondary Round to 0.15 (per 15 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
