@@ -69,7 +69,12 @@ DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, MOD_NAME, MOD_VERSION, MOD_AUTHOR, "", 
 
 #define BASELINE_PRIMARY_MAGS 5
 #define BASELINE_SECONDARY_MAGS 3
+#define BASELINE_PRIMARY_REF_MAG 30
+#define BASELINE_SECONDARY_REF_MAG 15
+#define BASELINE_PRIMARY_ROUNDS (BASELINE_PRIMARY_MAGS * BASELINE_PRIMARY_REF_MAG)
+#define BASELINE_SECONDARY_ROUNDS (BASELINE_SECONDARY_MAGS * BASELINE_SECONDARY_REF_MAG)
 #define BASELINE_SHELLS 16
+#define BASELINE_SUPPORT_SHELLS 8
 
 #define RAC_WIDGET_W 108.0f
 #define RAC_WIDGET_H 34.0f
@@ -99,12 +104,13 @@ typedef void* (*FnGetType)(const void* self);
 typedef void (*FnFirearmCancelReload)(void* firearm);
 typedef bool (*FnStaticTextChangeText)(void* staticText, const char* text);
 typedef void (*FnHumanUpdateConcealment)(void* humanServer);
-typedef void (*FnInvGetMobilityModifiers)(const void* invServer, void* outMobMod);
 typedef const void* (*FnObjLibGetEqpByHash)(const void* objLib, uint32_t hash);
 typedef const void* (*FnObjLibGetEqpByName)(const void* objLib, const char* name);
 typedef bool (*FnCustomizeOnEvent)(void* gameGui, uint32_t eventId, const void* params);
 typedef void (*FnCustomizeOnTrooperSelected)(void* gameGui, const void* rosterTrooper);
 typedef const void* (*FnDeploySlotGetTrooper)(const void* deploySlot);
+typedef void (*FnNetSendChatMessage)(void* gameClient, const char* msg);
+typedef bool (*FnCanLocalClientControl)(const void* humanClient);
 
 /* --- Loader API & Modloader Options --- */
 static const DK2ML_API* g_api = NULL;
@@ -117,6 +123,8 @@ static int g_optDefaultSecondaryMags = 3;   /* 0..8 */
 static int g_optDefaultShells = 16;         /* 0..48 */
 static int g_optShellShiftStep = 4;         /* 2..12 */
 static bool g_optShowHudReserve = true;
+static bool g_optMobImpact = false;         /* opt-in: apply mod's mobility penalties & bonuses */
+static bool g_optConcealImpact = false;     /* opt-in: apply mod's concealment penalties & bonuses */
 
 /* Per-item Mobility (% move speed) & Concealment impact sliders */
 static float g_optMobPerPriMag    = 1.0f;   /* 0.0..5.0% per primary mag */
@@ -144,16 +152,18 @@ static void** g_ppGameGUI = NULL;
 static void** g_ppObjectLibrary = NULL;
 static void** g_ppHumanServerType = NULL;
 static void** g_ppHumanClientType = NULL;
+static void* g_pRosterSquads = NULL;
 
 static FnFirearmCancelReload g_fnFirearmCancelReload = NULL;
 static FnStaticTextChangeText g_fnStaticTextChangeText = NULL;
 static FnHumanUpdateConcealment g_fnHumanUpdateConcealmentCall = NULL;
-static FnInvGetMobilityModifiers g_fnInvGetMobilityModifiersCall = NULL;
 static FnObjLibGetEqpByHash g_fnObjLibGetEqpByHash = NULL;
 static FnObjLibGetEqpByName g_fnObjLibGetEqpByName = NULL;
 static FnCustomizeOnEvent g_fnCustomizeOnEventCall = NULL;
 static FnCustomizeOnTrooperSelected g_fnCustomizeOnTrooperSelectedCall = NULL;
 static FnDeploySlotGetTrooper g_fnDeploySlotGetTrooper = NULL;
+static FnNetSendChatMessage g_fnNetSendChatMessage = NULL;
+static FnCanLocalClientControl g_fnCanLocalClientControl = NULL;
 
 /* Hook target addresses */
 static void* g_fnHumanServerUpdate = NULL;
@@ -169,6 +179,11 @@ static void* g_fnCustomizeOnPaste = NULL;
 static void* g_fnOpenWaypointMenu = NULL;
 static void* g_fnDeployUpdateTooltip = NULL;
 static void* g_fnUpdateEntityTooltip = NULL;
+static void* g_fnHumanClientOnNewState = NULL;
+static void* g_fnServerOnDeployFinished = NULL;
+static void* g_fnNetProcessCommand = NULL;
+static void* g_fnGuiActionExecute = NULL;
+static void* g_fnRosterSave = NULL;
 
 /* Live customization stats refresh tracking */
 static bool g_inRefreshStats = false;
@@ -179,7 +194,6 @@ static uint32_t g_mobHookCalls = 0;
 static int32_t g_offEntityPool = -1;
 static int32_t g_offEntityId = -1;
 static int32_t g_offHumanServerType = -1;
-static int32_t g_offHumanServerMobility = -1;
 static int32_t g_offMobModMove = -1;
 static int32_t g_offMobModTurn = -1;
 static int32_t g_offHumanServerInventory = -1;
@@ -187,6 +201,36 @@ static int32_t g_offHumanServerEquipped = -1;
 static int32_t g_offHumanServerSpecs = -1;
 static int32_t g_offHumanSpecsConcealment = -1;
 static int32_t g_offHumanClientHumanId = -1;
+static int32_t g_offHumanClientInventory = -1;
+static int32_t g_offHumanClientEqpSlot = -1;
+static int32_t g_offEqpClientItem = -1;
+static int32_t g_offEqpClientQty = -1;
+static uint32_t g_szEqpClient = 0;
+
+static int32_t g_offGameClientState = -1;
+static int32_t g_offGameClientServer = -1;
+static int32_t g_offGameClientChatMsgs = -1;
+static int32_t g_offGameClientNumChatMsgs = -1;
+static int32_t g_offGcServerState = -1;
+static int32_t g_offGcServerClientIndex = -1;
+static int32_t g_offChatMsgTxt = -1;
+static uint32_t g_szChatMsg = 0;
+static int32_t g_offGameServerClients = -1;
+static int32_t g_offServerClientState = -1;
+static uint32_t g_szServerClient = 0;
+
+static int32_t g_offGuiActionOwner = -1;
+static int32_t g_offGuiActionType = -1;
+static int32_t g_offGuiActionTargetName = -1;
+
+static int32_t g_offListSquadPtr = -1;
+static int32_t g_offListSquadElements = -1;
+static int32_t g_offSquadUnit = -1;
+static int32_t g_offSquadNumRoster = -1;
+static int32_t g_offSquadRoster = -1;
+static int32_t g_offTrooperUnit = -1;
+static int32_t g_offTrooperClassName = -1;
+static uint32_t g_szRosterTrooper = 0;
 static int32_t g_offHumanIdName = -1;
 static int32_t g_offStaticStr48Buf = -1;
 static int32_t g_offStaticStr48Hash = -1;
@@ -273,6 +317,8 @@ static int64_t g_slotSecondary = -1;
 static int64_t g_slotUtility1 = -1;
 static int64_t g_slotUtility2 = -1;
 static int64_t g_slotSupport1 = -1;
+static int64_t g_slotSupport2 = -1;
+static int64_t g_slotSupport3 = -1;
 static int64_t g_stateReloading = -1;
 static int64_t g_guiEventClick = 2;
 static int64_t g_guiEvHoverListEnd = 168;
@@ -280,6 +326,11 @@ static int64_t g_actionGrenadeLauncher = 15;
 static int64_t g_actionRocketLauncher = 16;
 static int64_t g_actionThrowGrenade = 23;
 static int64_t g_actionPlantExplosives = 24;
+static int64_t g_scmdChatMsg = 11;
+static int64_t g_gcServerConnected = 2;
+static int64_t g_srvClientConnected = 2;
+static int64_t g_guiActPlaySound = 19;
+static int64_t g_guiActCallback = 24;
 
 /* --- Native GUI Handles (reset on GUI_LOADED) --- */
 static bool g_guiAttached = false;
@@ -307,6 +358,14 @@ static void* g_uiSg1Root = NULL;
 static void* g_uiSg1Val = NULL;
 static void* g_uiSg1Minus = NULL;
 static void* g_uiSg1Plus = NULL;
+static void* g_uiSg2Root = NULL;
+static void* g_uiSg2Val = NULL;
+static void* g_uiSg2Minus = NULL;
+static void* g_uiSg2Plus = NULL;
+static void* g_uiSg3Root = NULL;
+static void* g_uiSg3Val = NULL;
+static void* g_uiSg3Minus = NULL;
+static void* g_uiSg3Plus = NULL;
 static void* g_uiHudLabels[MAX_HUD_RESERVE_SLOTS] = {0};
 static void* g_uiHudLabelParents[MAX_HUD_RESERVE_SLOTS] = {0};
 
@@ -316,6 +375,8 @@ static char g_lastSecValText[16] = "";
 static char g_lastUp1ValText[16] = "";
 static char g_lastUp2ValText[16] = "";
 static char g_lastSg1ValText[16] = "";
+static char g_lastSg2ValText[16] = "";
+static char g_lastSg3ValText[16] = "";
 static char g_lastHudText[MAX_HUD_RESERVE_SLOTS][24];
 
 /* --- Per-Trooper Persistent Loadout Reserve Counts --- */
@@ -329,6 +390,7 @@ typedef struct TrooperReserveConfig {
     int32_t utility1;        /* -1 = use item native count */
     int32_t utility2;        /* -1 = use item native count */
     int32_t support1;        /* -1 = use item native count */
+    int32_t supportFirearm;  /* -1 = use default (8 shells / 3 mags) for Breacher Shotgun in SG1/2/3 */
 } TrooperReserveConfig;
 
 static TrooperReserveConfig g_trooperConfigs[MAX_TROOPER_PROFILES];
@@ -341,6 +403,14 @@ typedef struct CustomizeGearCache {
     GearItemKind kind;
     int32_t nativeCount;
 } CustomizeGearCache;
+
+typedef struct CustomizeSupportFirearmCache {
+    uint32_t hash;
+    char name[48];
+    bool valid;
+    bool cyclic;
+    int32_t magSize;
+} CustomizeSupportFirearmCache;
 
 typedef struct CustomizeWeaponCache {
     void* trooperPtr;
@@ -356,7 +426,8 @@ typedef struct CustomizeWeaponCache {
     bool secondaryValid;
     bool secondaryCyclic;
     int32_t secondaryMagSize;
-    CustomizeGearCache gear[3]; /* 0=UtilityPouch1, 1=UtilityPouch2, 2=SupportGear1 */
+    CustomizeGearCache gear[3];             /* 0=UtilityPouch1, 1=UtilityPouch2, 2=SupportGear1 */
+    CustomizeSupportFirearmCache supGun[3]; /* 0=SupportGear1, 1=SupportGear2, 2=SupportGear3 */
 } CustomizeWeaponCache;
 
 static CustomizeWeaponCache g_custCache = {0};
@@ -407,16 +478,106 @@ typedef struct GearSlotState {
     bool hasBeenUsed;
     int32_t nativeMax;
     int32_t customMax;
+    int32_t prevQty;
 } GearSlotState;
 
 static GearSlotState g_gearItems[MAX_ACTIVE_GEAR];
 static int g_gearItemCount = 0;
 
+/* --- Co-op Two-Way Sync State (Host <-> Guest; completely idle in Single-Player) --- */
+#define MAX_COOP_TROOPERS 32
+#define COOP_OUT_QUEUE_CAP 64
+
+typedef struct CoopRemoteCfg {
+    uint32_t entityId;
+    bool valid;
+    int8_t separateMags; /* -1 = use host default, 0 = pooled CoD, 1 = separate mags */
+    int32_t primaryMags;
+    int32_t primaryShells;
+    int32_t secondaryMags;
+    int32_t secondaryShells;
+    int32_t primaryGl;
+    int32_t utility1;
+    int32_t utility2;
+    int32_t support1;
+    int32_t supportFirearm;
+} CoopRemoteCfg;
+
+typedef struct CoopSyncedTrooper {
+    uint32_t entityId;
+    bool valid;
+    bool separateMags;
+    bool primaryCyclic;
+    int32_t priMags;
+    int32_t priRounds;
+    bool secondaryCyclic;
+    int32_t secMags;
+    int32_t secRounds;
+    int32_t supSlot;
+    bool supCyclic;
+    int32_t supMags;
+    int32_t supRounds;
+    int32_t glCur;
+    int32_t glMax;
+    int32_t gearCur[3];
+    int32_t gearMax[3];
+    int32_t mobDelta;
+    float concealDelta;
+    bool guestCfgSent;
+    uint32_t lastHostSendHash;
+    DWORD lastHostSendTick;
+} CoopSyncedTrooper;
+
+static CoopRemoteCfg g_coopRemoteCfgs[MAX_COOP_TROOPERS];
+static int g_coopRemoteCfgCount = 0;
+static CoopSyncedTrooper g_coopSynced[MAX_COOP_TROOPERS];
+static int g_coopSyncedCount = 0;
+static char g_coopOutQueue[COOP_OUT_QUEUE_CAP][64];
+static int g_coopOutHead = 0;
+static int g_coopOutTail = 0;
+static DWORD g_coopLastPollTick = 0;
+
+/* --- Loadout Preset Integration State (era's UI Enhancements & Gear Management Overhaul) --- */
+#define MAX_GMO_PRESETS 128
+#define MAX_PRESET_UNDO 32
+
+typedef struct PresetUndoEntry {
+    char name[48];
+    int32_t primaryMags, primaryShells, secondaryMags, secondaryShells;
+    int32_t primaryGl, utility1, utility2, support1, supportFirearm;
+    bool valid;
+} PresetUndoEntry;
+
+typedef struct GmoPresetWatchEntry {
+    int scope; /* 0=trooper, 1=section, 2=unit */
+    wchar_t fileName[128];
+    uint64_t writeTime;
+} GmoPresetWatchEntry;
+
+typedef struct SquadEquipSnapshot {
+    void* squadPtr;
+    int count;
+    char names[32][48];
+    char classes[32][48];
+    uint64_t hashes[32];
+} SquadEquipSnapshot;
+
+static PresetUndoEntry g_presetUndo[MAX_PRESET_UNDO];
+static int g_presetUndoCount = 0;
+static void* g_lastEquipSoundOwner = NULL;
+static DWORD g_lastEquipSoundTick = 0;
+static GmoPresetWatchEntry g_gmoWatch[MAX_GMO_PRESETS];
+static int g_gmoWatchCount = 0;
+static bool g_gmoWatchInit = false;
+static DWORD g_gmoLastPollTick = 0;
+static SquadEquipSnapshot g_squadSnap = {0};
+static wchar_t g_gmoPresetRoot[4096] = {0};
+
 /* Rate-limited diagnostic log flags */
 static bool g_loggedGuiAttachPri = false;
 static bool g_loggedGuiAttachGl = false;
 static bool g_loggedGuiAttachSec = false;
-static bool g_loggedGuiAttachGear[3] = {false, false, false};
+static bool g_loggedGuiAttachGear[5] = {false, false, false, false, false};
 static int  g_custDetectLogCount = 0;
 static bool g_loggedFirstFirearm = false;
 static bool g_loggedFirstHud = false;
@@ -596,10 +757,51 @@ static int64_t gear_slot_enum(int gearIdx) {
     return g_slotSupport1;
 }
 
+static int64_t support_slot_enum(int supIdx) {
+    if (supIdx == 0) return g_slotSupport1;
+    if (supIdx == 1) return g_slotSupport2;
+    return g_slotSupport3;
+}
+
+static bool is_support_slot_enum(int32_t slot) {
+    return (slot == (int32_t)g_slotSupport1 ||
+            slot == (int32_t)g_slotSupport2 ||
+            slot == (int32_t)g_slotSupport3);
+}
+
+/* Detect bullet firearms in SupportGear1/2/3 (e.g., vanilla Breacher Shotgun in SupportGear1,
+ * Blue Vector FOG_Breacher Shotgun in SupportGear3, HRT Breaching Shotgun, etc.) —
+ * excludes projectile/RPG launchers which are handled by classify_gear_template(). */
+static bool template_is_support_firearm(const void* eqpTemplate, int32_t* outMagSize, bool* outCyclic) {
+    if (outMagSize) *outMagSize = 0;
+    if (outCyclic) *outCyclic = false;
+    if (!eqpTemplate) return false;
+    int32_t eqpType = *(const int32_t*)((const uint8_t*)eqpTemplate + g_offEqpTmplType);
+    if (eqpType != (int32_t)g_eqpTypeFirearm) return false;
+
+    int32_t magSz = template_get_mag_size(eqpTemplate);
+    if (magSz <= 0) return false;
+
+    int32_t projSz = template_get_gl_size(eqpTemplate);
+    const void* projParams = *(const void* const*)((const uint8_t*)eqpTemplate + g_offFirearmTmplProjParams);
+    const uint8_t* atkProjList = (const uint8_t*)eqpTemplate + g_offFirearmTmplAtkProj;
+    int32_t atkProjCount = *(const int32_t*)(atkProjList + g_offListAtkRefElements);
+    const char* cat = read_hashed_str((const uint8_t*)eqpTemplate + g_offEqpTmplCategory);
+    if (projSz > 0 || projParams != NULL || atkProjCount > 0 || (cat && _stricmp(cat, "rpg") == 0)) {
+        return false;
+    }
+
+    if (outMagSize) *outMagSize = magSz;
+    if (outCyclic) *outCyclic = template_is_cyclic_reload(eqpTemplate);
+    return true;
+}
+
 static const char* gear_slot_label(int gearIdx) {
     if (gearIdx == 0) return "UtilityPouch1";
     if (gearIdx == 1) return "UtilityPouch2";
-    return "SupportGear1";
+    if (gearIdx == 2) return "SupportGear1";
+    if (gearIdx == 3) return "SupportGear2";
+    return "SupportGear3";
 }
 
 /* Classify an Equipment_Template in UtilityPouch1/2 or SupportGear1 into one of the
@@ -631,13 +833,16 @@ static GearItemKind classify_gear_template(const void* eqpTemplate, int32_t* out
     }
 
     if (eqpType == (int32_t)g_eqpTypeFirearm) {
-        /* Standalone grenade launchers & rocket launchers: firearm with 0 bullets and projectile ammo */
-        if (template_get_mag_size(eqpTemplate) > 0) return GEAR_NONE;
+        /* Standalone grenade launchers & rocket launchers in SupportGear1:
+         * Accept any firearm with projectile ammo or category="rpg" (even if a mod also
+         * sets roundsPerMagazine > 0, e.g. usf_Carl_Gustaf with roundsPerMagazine=3 + projectilesPerMagazine=3).
+         * Pure bullet firearms like Breacher Shotgun have no projectile ammo and return GEAR_NONE. */
         int32_t projSz = template_get_gl_size(eqpTemplate);
         const void* projParams = *(const void* const*)((const uint8_t*)eqpTemplate + g_offFirearmTmplProjParams);
         const uint8_t* atkProjList = (const uint8_t*)eqpTemplate + g_offFirearmTmplAtkProj;
         int32_t atkProjCount = *(const int32_t*)(atkProjList + g_offListAtkRefElements);
-        if (projSz <= 0 && !projParams && atkProjCount <= 0) return GEAR_NONE;
+        bool isRpgCat = (cat && _stricmp(cat, "rpg") == 0);
+        if (projSz <= 0 && !projParams && atkProjCount <= 0 && !isRpgCat) return GEAR_NONE;
 
         int32_t nativeCnt = (projSz > 0) ? projSz : ((tmplQty > 0) ? (int32_t)tmplQty : 1);
         if (outNativeCount) *outNativeCount = nativeCnt;
@@ -705,7 +910,19 @@ static TrooperReserveConfig* find_or_create_trooper_cfg(const char* name, bool c
     cfg->utility1 = -1;
     cfg->utility2 = -1;
     cfg->support1 = -1;
+    cfg->supportFirearm = -1;
     return cfg;
+}
+
+static int get_trooper_support_firearm_count(const char* trooperName, bool isCyclic) {
+    TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, false);
+    int val = cfg ? cfg->supportFirearm : -1;
+    if (isCyclic) {
+        if (val < 0) val = BASELINE_SUPPORT_SHELLS;
+        return clamp_int(val, 0, MAX_RESERVE_SHELLS);
+    }
+    if (val < 0) val = g_optDefaultSecondaryMags;
+    return clamp_int(val, 0, MAX_SECONDARY_MAGS);
 }
 
 /* Launchers (Standalone GL & Rocket Launchers) always have 1 round loaded + N reserve.
@@ -771,13 +988,13 @@ static int get_trooper_gl_total(const char* trooperName, int nativeGlTotal) {
 static void save_trooper_cfg(const TrooperReserveConfig* cfg) {
     if (!g_iniPath[0] || !cfg || !cfg->name[0]) return;
     wchar_t key[64];
-    wchar_t val[128];
+    wchar_t val[144];
     sanitize_ini_key(cfg->name, key, 64);
-    _snwprintf(val, 127, L"%d,%d,%d,%d,%d,%d,%d,%d",
+    _snwprintf(val, 143, L"%d,%d,%d,%d,%d,%d,%d,%d,%d",
                cfg->primaryMags, cfg->primaryShells,
                cfg->secondaryMags, cfg->secondaryShells,
-               cfg->primaryGl, cfg->utility1, cfg->utility2, cfg->support1);
-    val[127] = L'\0';
+               cfg->primaryGl, cfg->utility1, cfg->utility2, cfg->support1, cfg->supportFirearm);
+    val[143] = L'\0';
     WritePrivateProfileStringW(L"TrooperLoadouts", key, val, g_iniPath);
 }
 
@@ -785,12 +1002,12 @@ static void load_trooper_cfg_from_ini(const char* trooperName) {
     if (!g_iniPath[0] || !trooperName || !trooperName[0]) return;
     if (find_or_create_trooper_cfg(trooperName, false)) return;
     wchar_t key[64];
-    wchar_t buf[128] = {0};
+    wchar_t buf[144] = {0};
     sanitize_ini_key(trooperName, key, 64);
-    DWORD n = GetPrivateProfileStringW(L"TrooperLoadouts", key, L"", buf, 127, g_iniPath);
+    DWORD n = GetPrivateProfileStringW(L"TrooperLoadouts", key, L"", buf, 143, g_iniPath);
     if (n == 0) return;
-    int pm = -1, ps = -1, sm = -1, ss = -1, gl = -1, u1 = -1, u2 = -1, sg1 = -1;
-    int parsed = swscanf(buf, L"%d,%d,%d,%d,%d,%d,%d,%d", &pm, &ps, &sm, &ss, &gl, &u1, &u2, &sg1);
+    int pm = -1, ps = -1, sm = -1, ss = -1, gl = -1, u1 = -1, u2 = -1, sg1 = -1, sf = -1;
+    int parsed = swscanf(buf, L"%d,%d,%d,%d,%d,%d,%d,%d,%d", &pm, &ps, &sm, &ss, &gl, &u1, &u2, &sg1, &sf);
     if (parsed >= 4) {
         TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, true);
         if (cfg) {
@@ -802,6 +1019,7 @@ static void load_trooper_cfg_from_ini(const char* trooperName) {
             cfg->utility1  = (parsed >= 6 && u1 >= 0) ? clamp_int(u1, 0, MAX_HANDHELDS) : -1;
             cfg->utility2  = (parsed >= 7 && u2 >= 0) ? clamp_int(u2, 0, MAX_HANDHELDS) : -1;
             cfg->support1  = (parsed >= 8 && sg1 >= 0) ? clamp_int(sg1, 0, MAX_STANDALONE_GL) : -1;
+            cfg->supportFirearm = (parsed >= 9 && sf >= 0) ? clamp_int(sf, 0, MAX_RESERVE_SHELLS) : -1;
         }
     }
 }
@@ -834,23 +1052,25 @@ static void load_settings(void) {
     g_optDefaultShells = clamp_int((int)GetPrivateProfileIntW(L"General", L"default_shells", 16, g_iniPath), 0, MAX_RESERVE_SHELLS);
     g_optShellShiftStep = clamp_int((int)GetPrivateProfileIntW(L"General", L"shell_shift_step", 4, g_iniPath), 2, 12);
     g_optShowHudReserve = GetPrivateProfileIntW(L"General", L"show_hud_reserve", 1, g_iniPath) != 0;
+    g_optMobImpact      = GetPrivateProfileIntW(L"General", L"enable_mobility_impact", 0, g_iniPath) != 0;
+    g_optConcealImpact  = GetPrivateProfileIntW(L"General", L"enable_concealment_impact", 0, g_iniPath) != 0;
 
-    g_optMobPerPriMag        = read_ini_float(L"mob_per_pri_mag",   1.0f,  0.0f, 5.0f);
-    g_optMobPerSecMag        = read_ini_float(L"mob_per_sec_mag",   0.5f,  0.0f, 3.0f);
-    g_optMobPerShell         = read_ini_float(L"mob_per_shell",     0.25f, 0.0f, 2.0f);
-    g_optMobPerGl            = read_ini_float(L"mob_per_gl",        0.5f,  0.0f, 5.0f);
-    g_optMobPerExplosive     = read_ini_float(L"mob_per_explosive", 1.5f,  0.0f, 5.0f);
-    g_optMobPerHandheld      = read_ini_float(L"mob_per_handheld",  0.75f, 0.0f, 5.0f);
-    g_optMobPerStdGl         = read_ini_float(L"mob_per_std_gl",    0.5f,  0.0f, 5.0f);
-    g_optMobPerRocket        = read_ini_float(L"mob_per_rocket",    3.0f,  0.0f, 10.0f);
-    g_optConcealPerPriMag    = read_ini_float(L"conceal_per_pri_mag",   0.35f, 0.0f, 2.0f);
-    g_optConcealPerSecMag    = read_ini_float(L"conceal_per_sec_mag",   0.15f, 0.0f, 1.5f);
-    g_optConcealPerShell     = read_ini_float(L"conceal_per_shell",     0.10f, 0.0f, 1.0f);
-    g_optConcealPerGl        = read_ini_float(L"conceal_per_gl",        0.25f, 0.0f, 2.0f);
-    g_optConcealPerExplosive = read_ini_float(L"conceal_per_explosive", 0.60f, 0.0f, 3.0f);
-    g_optConcealPerHandheld  = read_ini_float(L"conceal_per_handheld",  0.30f, 0.0f, 2.0f);
-    g_optConcealPerStdGl     = read_ini_float(L"conceal_per_std_gl",    0.25f, 0.0f, 2.0f);
-    g_optConcealPerRocket    = read_ini_float(L"conceal_per_rocket",    1.50f, 0.0f, 5.0f);
+    g_optMobPerPriMag        = read_ini_float(L"mob_per_pri_mag",   1.0f,  0.0f, 15.0f);
+    g_optMobPerSecMag        = read_ini_float(L"mob_per_sec_mag",   0.5f,  0.0f, 10.0f);
+    g_optMobPerShell         = read_ini_float(L"mob_per_shell",     0.25f, 0.0f,  8.0f);
+    g_optMobPerGl            = read_ini_float(L"mob_per_gl",        0.5f,  0.0f, 15.0f);
+    g_optMobPerExplosive     = read_ini_float(L"mob_per_explosive", 1.5f,  0.0f, 15.0f);
+    g_optMobPerHandheld      = read_ini_float(L"mob_per_handheld",  0.75f, 0.0f, 15.0f);
+    g_optMobPerStdGl         = read_ini_float(L"mob_per_std_gl",    0.5f,  0.0f, 15.0f);
+    g_optMobPerRocket        = read_ini_float(L"mob_per_rocket",    3.0f,  0.0f, 25.0f);
+    g_optConcealPerPriMag    = read_ini_float(L"conceal_per_pri_mag",   0.35f, 0.0f,  6.0f);
+    g_optConcealPerSecMag    = read_ini_float(L"conceal_per_sec_mag",   0.15f, 0.0f,  5.0f);
+    g_optConcealPerShell     = read_ini_float(L"conceal_per_shell",     0.10f, 0.0f,  4.0f);
+    g_optConcealPerGl        = read_ini_float(L"conceal_per_gl",        0.25f, 0.0f,  6.0f);
+    g_optConcealPerExplosive = read_ini_float(L"conceal_per_explosive", 0.60f, 0.0f,  8.0f);
+    g_optConcealPerHandheld  = read_ini_float(L"conceal_per_handheld",  0.30f, 0.0f,  6.0f);
+    g_optConcealPerStdGl     = read_ini_float(L"conceal_per_std_gl",    0.25f, 0.0f,  6.0f);
+    g_optConcealPerRocket    = read_ini_float(L"conceal_per_rocket",    1.50f, 0.0f, 10.0f);
 }
 
 static void save_settings(void) {
@@ -861,22 +1081,22 @@ static void save_settings(void) {
     g_optDefaultShells = clamp_int(g_optDefaultShells, 0, MAX_RESERVE_SHELLS);
     g_optShellShiftStep = clamp_int(g_optShellShiftStep, 2, 12);
 
-    g_optMobPerPriMag        = clamp_float(g_optMobPerPriMag,        0.0f, 5.0f);
-    g_optMobPerSecMag        = clamp_float(g_optMobPerSecMag,        0.0f, 3.0f);
-    g_optMobPerShell         = clamp_float(g_optMobPerShell,         0.0f, 2.0f);
-    g_optMobPerGl            = clamp_float(g_optMobPerGl,            0.0f, 5.0f);
-    g_optMobPerExplosive     = clamp_float(g_optMobPerExplosive,     0.0f, 5.0f);
-    g_optMobPerHandheld      = clamp_float(g_optMobPerHandheld,      0.0f, 5.0f);
-    g_optMobPerStdGl         = clamp_float(g_optMobPerStdGl,         0.0f, 5.0f);
-    g_optMobPerRocket        = clamp_float(g_optMobPerRocket,        0.0f, 10.0f);
-    g_optConcealPerPriMag    = clamp_float(g_optConcealPerPriMag,    0.0f, 2.0f);
-    g_optConcealPerSecMag    = clamp_float(g_optConcealPerSecMag,    0.0f, 1.5f);
-    g_optConcealPerShell     = clamp_float(g_optConcealPerShell,     0.0f, 1.0f);
-    g_optConcealPerGl        = clamp_float(g_optConcealPerGl,        0.0f, 2.0f);
-    g_optConcealPerExplosive = clamp_float(g_optConcealPerExplosive, 0.0f, 3.0f);
-    g_optConcealPerHandheld  = clamp_float(g_optConcealPerHandheld,  0.0f, 2.0f);
-    g_optConcealPerStdGl     = clamp_float(g_optConcealPerStdGl,     0.0f, 2.0f);
-    g_optConcealPerRocket    = clamp_float(g_optConcealPerRocket,    0.0f, 5.0f);
+    g_optMobPerPriMag        = clamp_float(g_optMobPerPriMag,        0.0f, 15.0f);
+    g_optMobPerSecMag        = clamp_float(g_optMobPerSecMag,        0.0f, 10.0f);
+    g_optMobPerShell         = clamp_float(g_optMobPerShell,         0.0f,  8.0f);
+    g_optMobPerGl            = clamp_float(g_optMobPerGl,            0.0f, 15.0f);
+    g_optMobPerExplosive     = clamp_float(g_optMobPerExplosive,     0.0f, 15.0f);
+    g_optMobPerHandheld      = clamp_float(g_optMobPerHandheld,      0.0f, 15.0f);
+    g_optMobPerStdGl         = clamp_float(g_optMobPerStdGl,         0.0f, 15.0f);
+    g_optMobPerRocket        = clamp_float(g_optMobPerRocket,        0.0f, 25.0f);
+    g_optConcealPerPriMag    = clamp_float(g_optConcealPerPriMag,    0.0f,  6.0f);
+    g_optConcealPerSecMag    = clamp_float(g_optConcealPerSecMag,    0.0f,  5.0f);
+    g_optConcealPerShell     = clamp_float(g_optConcealPerShell,     0.0f,  4.0f);
+    g_optConcealPerGl        = clamp_float(g_optConcealPerGl,        0.0f,  6.0f);
+    g_optConcealPerExplosive = clamp_float(g_optConcealPerExplosive, 0.0f,  8.0f);
+    g_optConcealPerHandheld  = clamp_float(g_optConcealPerHandheld,  0.0f,  6.0f);
+    g_optConcealPerStdGl     = clamp_float(g_optConcealPerStdGl,     0.0f,  6.0f);
+    g_optConcealPerRocket    = clamp_float(g_optConcealPerRocket,    0.0f, 10.0f);
 
     WritePrivateProfileStringW(L"General", L"enabled", g_optEnabled ? L"1" : L"0", g_iniPath);
     WritePrivateProfileStringW(L"General", L"separate_mags", g_optSeparateMags ? L"1" : L"0", g_iniPath);
@@ -894,6 +1114,8 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"General", L"shell_shift_step", numBuf, g_iniPath);
 
     WritePrivateProfileStringW(L"General", L"show_hud_reserve", g_optShowHudReserve ? L"1" : L"0", g_iniPath);
+    WritePrivateProfileStringW(L"General", L"enable_mobility_impact", g_optMobImpact ? L"1" : L"0", g_iniPath);
+    WritePrivateProfileStringW(L"General", L"enable_concealment_impact", g_optConcealImpact ? L"1" : L"0", g_iniPath);
 
     write_ini_float(L"mob_per_pri_mag",   g_optMobPerPriMag);
     write_ini_float(L"mob_per_sec_mag",   g_optMobPerSecMag);
@@ -997,24 +1219,34 @@ static void on_reset_slider_default(const DK2ML_Option* option, void* user) {
 
 /* --- Mobility & Concealment Delta Formulas (Per-Mag / Per-Shell / Per-GL Sliders) --- */
 
-static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int priCount,
+static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int priCount, int priMagSize,
                                               bool hasGl, int nativeGlMax, int glCount,
-                                              bool hasSec, bool secCyclic, int secCount,
+                                              bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                               const GearItemKind gearKinds[3],
                                               const int gearNative[3],
                                               const int gearCounts[3]) {
-    if (!g_optEnabled) return 0;
+    if (!g_optEnabled || !g_optMobImpact) return 0;
     float delta = 0.0f;
     if (hasPri) {
-        if (priCyclic) delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
-        else           delta -= (float)(priCount - BASELINE_PRIMARY_MAGS) * g_optMobPerPriMag;
+        if (priCyclic) {
+            delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
+        } else {
+            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+            delta -= eqMags * g_optMobPerPriMag;
+        }
     }
     if (hasGl && nativeGlMax > 0) {
         delta -= (float)(glCount - nativeGlMax) * g_optMobPerGl;
     }
     if (hasSec) {
-        if (secCyclic) delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
-        else           delta -= (float)(secCount - BASELINE_SECONDARY_MAGS) * g_optMobPerSecMag;
+        if (secCyclic) {
+            delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
+        } else {
+            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            delta -= eqMags * g_optMobPerSecMag;
+        }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
@@ -1026,24 +1258,34 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
     return (delta >= 0.0f) ? (int)(delta + 0.5f) : (int)(delta - 0.5f);
 }
 
-static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, int priCount,
+static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, int priCount, int priMagSize,
                                                    bool hasGl, int nativeGlMax, int glCount,
-                                                   bool hasSec, bool secCyclic, int secCount,
+                                                   bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                                    const GearItemKind gearKinds[3],
                                                    const int gearNative[3],
                                                    const int gearCounts[3]) {
-    if (!g_optEnabled) return 0.0f;
+    if (!g_optEnabled || !g_optConcealImpact) return 0.0f;
     float delta = 0.0f;
     if (hasPri) {
-        if (priCyclic) delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        else           delta -= (float)(priCount - BASELINE_PRIMARY_MAGS) * g_optConcealPerPriMag;
+        if (priCyclic) {
+            delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
+        } else {
+            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+            delta -= eqMags * g_optConcealPerPriMag;
+        }
     }
     if (hasGl && nativeGlMax > 0) {
         delta -= (float)(glCount - nativeGlMax) * g_optConcealPerGl;
     }
     if (hasSec) {
-        if (secCyclic) delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        else           delta -= (float)(secCount - BASELINE_SECONDARY_MAGS) * g_optConcealPerSecMag;
+        if (secCyclic) {
+            delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
+        } else {
+            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            delta -= eqMags * g_optConcealPerSecMag;
+        }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
@@ -1072,26 +1314,129 @@ static const char* get_trooper_name_from_entity_id(uint32_t entityId) {
 
 /* --- Active In-Mission Firearm Tracking (Direct from Human_Server::m_inventory) --- */
 
+static CoopRemoteCfg* find_coop_remote_cfg(uint32_t entityId, bool create) {
+    if (entityId == 0) return NULL;
+    for (int i = 0; i < g_coopRemoteCfgCount; ++i) {
+        if (g_coopRemoteCfgs[i].entityId == entityId) return &g_coopRemoteCfgs[i];
+    }
+    if (!create || g_coopRemoteCfgCount >= MAX_COOP_TROOPERS) return NULL;
+    CoopRemoteCfg* c = &g_coopRemoteCfgs[g_coopRemoteCfgCount++];
+    memset(c, 0, sizeof(*c));
+    c->entityId = entityId;
+    c->separateMags = -1;
+    c->primaryMags = c->primaryShells = c->secondaryMags = c->secondaryShells = -1;
+    c->primaryGl = c->utility1 = c->utility2 = c->support1 = c->supportFirearm = -1;
+    return c;
+}
+
+static bool get_effective_separate_mags(uint32_t entityId) {
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid && rc->separateMags >= 0) {
+        return rc->separateMags != 0;
+    }
+    return g_optSeparateMags;
+}
+
+static CoopSyncedTrooper* find_coop_synced(uint32_t entityId, bool create) {
+    if (entityId == 0) return NULL;
+    for (int i = 0; i < g_coopSyncedCount; ++i) {
+        if (g_coopSynced[i].entityId == entityId) return &g_coopSynced[i];
+    }
+    if (!create || g_coopSyncedCount >= MAX_COOP_TROOPERS) return NULL;
+    CoopSyncedTrooper* s = &g_coopSynced[g_coopSyncedCount++];
+    memset(s, 0, sizeof(*s));
+    s->entityId = entityId;
+    s->supSlot = -1;
+    s->glCur = s->glMax = -1;
+    for (int g = 0; g < 3; ++g) {
+        s->gearCur[g] = -1;
+        s->gearMax[g] = -1;
+    }
+    return s;
+}
+
+static void sync_human_client_slot_quantity(uint32_t entityId, int32_t slot, int32_t rawQuantity) {
+    if (entityId == 0 || slot < 0 || slot >= 27 || g_szEqpClient == 0) return;
+    if (g_offHumanClientInventory < 0 || g_offEqpClientItem < 0 || g_offEqpClientQty < 0) return;
+    void* gameClient = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (!gameClient) return;
+    void* hc = pool_lookup(gameClient, entityId, g_ppHumanClientType ? *g_ppHumanClientType : NULL);
+    if (!hc) return;
+
+    uint8_t* eqpClient = (uint8_t*)hc + g_offHumanClientInventory + (size_t)slot * g_szEqpClient;
+    const void* pItem = *(const void* const*)(eqpClient + g_offEqpClientItem);
+    if (!pItem) return;
+    *(int32_t*)(eqpClient + g_offEqpClientQty) = rawQuantity;
+}
+
+static int get_effective_reserve_count(uint32_t entityId, const char* trooperName, bool isPrimary, bool isCyclic) {
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid) {
+        if (isCyclic) {
+            int v = isPrimary ? rc->primaryShells : rc->secondaryShells;
+            if (v >= 0) return clamp_int(v, 0, MAX_RESERVE_SHELLS);
+        } else {
+            int v = isPrimary ? rc->primaryMags : rc->secondaryMags;
+            if (v >= 0) return clamp_int(v, 0, isPrimary ? MAX_PRIMARY_MAGS : MAX_SECONDARY_MAGS);
+        }
+    }
+    return get_trooper_reserve_count(trooperName, isPrimary, isCyclic);
+}
+
+static int get_effective_gl_total(uint32_t entityId, const char* trooperName, int nativeGlTotal) {
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid && rc->primaryGl >= 0) {
+        return 1 + clamp_int(rc->primaryGl, 0, MAX_GL_ROUNDS);
+    }
+    return get_trooper_gl_total(trooperName, nativeGlTotal);
+}
+
+static int get_effective_gear_total(uint32_t entityId, const char* trooperName, int gearIdx, GearItemKind kind, int nativeTotal) {
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid) {
+        int v = (gearIdx == 0) ? rc->utility1 : ((gearIdx == 1) ? rc->utility2 : rc->support1);
+        int hi = gear_max_for_kind(kind);
+        if (v >= 0 && hi > 0) {
+            int uiVal = clamp_int(v, 0, hi);
+            return gear_is_launcher(kind) ? (1 + uiVal) : uiVal;
+        }
+    }
+    return get_trooper_gear_total_count(trooperName, gearIdx, kind, nativeTotal);
+}
+
+static int get_effective_support_firearm_count(uint32_t entityId, const char* trooperName, bool isCyclic) {
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid && rc->supportFirearm >= 0) {
+        return clamp_int(rc->supportFirearm, 0, isCyclic ? MAX_RESERVE_SHELLS : MAX_SECONDARY_MAGS);
+    }
+    return get_trooper_support_firearm_count(trooperName, isCyclic);
+}
+
 static void apply_gl_count_to_firearm(FirearmAmmoState* st, const char* trooperName) {
     if (!st || !st->hasGl || !st->firearm) return;
-    int glTotal = get_trooper_gl_total(trooperName, st->nativeGlMax);
+    int glTotal = get_effective_gl_total(st->ownerId, trooperName, st->nativeGlMax);
     st->glMax = glTotal;
     st->glApplied = true;
 
     *(uint16_t*)((uint8_t*)st->firearm + g_offFirearmMagSizeProj) = (uint16_t)glTotal;
     int32_t* pQty = (int32_t*)((uint8_t*)st->firearm + g_offEqpQuantity);
     uint16_t curBullets = qty_get_bullets(*pQty);
-    *pQty = qty_pack(curBullets, (uint16_t)glTotal);
+    int32_t packed = qty_pack(curBullets, (uint16_t)glTotal);
+    *pQty = packed;
+    sync_human_client_slot_quantity(st->ownerId, st->slot, packed);
 }
 
 static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* trooperName) {
     if (!st) return;
     bool isPrimary = (st->slot == (int32_t)g_slotPrimary);
+    bool isSupport = is_support_slot_enum(st->slot);
     if (trooperName && trooperName[0]) {
         load_trooper_cfg_from_ini(trooperName);
         st->trooperNameResolved = true;
     }
-    int count = get_trooper_reserve_count(trooperName, isPrimary, st->isCyclic);
+    int count = isSupport
+        ? get_effective_support_firearm_count(st->ownerId, trooperName, st->isCyclic)
+        : get_effective_reserve_count(st->ownerId, trooperName, isPrimary, st->isCyclic);
     if (st->isCyclic) {
         st->magCount = 0;
         st->reserveRounds = count;
@@ -1110,11 +1455,11 @@ static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* tro
 
 static void refresh_human_server_mobility_and_concealment(void* humanServer) {
     if (!humanServer || !g_optEnabled) return;
-    if (g_fnInvGetMobilityModifiersCall) {
-        const void* inv = (const uint8_t*)humanServer + g_offHumanServerInventory;
-        void* mobModOut = (uint8_t*)humanServer + g_offHumanServerMobility;
-        g_fnInvGetMobilityModifiersCall(inv, mobModOut);
-    }
+    /* Do NOT write Inventory_Server::GetMobilityModifiers into Human_Server::m_mobilityModifers:
+     * m_mobilityModifers is the additive sprint/buff slot (added on top of GetMobilityModifiers
+     * inside Human_Server::GetDefaultMoveSpeed), so writing inventory penalties there doubles
+     * gear weight penalties on spawn until sprinting resets it. hook_inv_get_mobility_post
+     * already applies our mobility delta live on every GetMobilityModifiers query. */
     if (g_fnHumanUpdateConcealmentCall) {
         g_fnHumanUpdateConcealmentCall(humanServer);
     }
@@ -1145,15 +1490,19 @@ static void apply_initial_gear_count(GearSlotState* gs, const char* trooperName)
         load_trooper_cfg_from_ini(trooperName);
         gs->trooperNameResolved = true;
     }
-    int customTotal = get_trooper_gear_total_count(trooperName, gs->gearIdx, gs->kind, gs->nativeMax);
+    int customTotal = get_effective_gear_total(gs->ownerId, trooperName, gs->gearIdx, gs->kind, gs->nativeMax);
     gs->customMax = customTotal;
+    gs->prevQty = customTotal;
     int32_t* pQty = (int32_t*)((uint8_t*)gs->equipment + g_offEqpQuantity);
     if (gs->kind == GEAR_STANDALONE_GL || gs->kind == GEAR_ROCKET) {
         *(uint16_t*)((uint8_t*)gs->equipment + g_offFirearmMagSizeProj) = (uint16_t)customTotal;
         uint16_t curBullets = qty_get_bullets(*pQty);
-        *pQty = qty_pack(curBullets, (uint16_t)customTotal);
+        int32_t packed = qty_pack(curBullets, (uint16_t)customTotal);
+        *pQty = packed;
+        sync_human_client_slot_quantity(gs->ownerId, gs->slot, packed);
     } else {
         *pQty = (int32_t)customTotal;
+        sync_human_client_slot_quantity(gs->ownerId, gs->slot, (int32_t)customTotal);
     }
 }
 
@@ -1223,11 +1572,25 @@ static void set_trooper_gear_count(const char* trooperName, int gearIdx, GearIte
     refresh_unused_firearms_for_trooper(trooperName);
 }
 
+static void set_trooper_support_firearm_count(const char* trooperName, bool isCyclic, int newVal) {
+    TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, true);
+    if (!cfg) return;
+    cfg->supportFirearm = clamp_int(newVal, 0, isCyclic ? MAX_RESERVE_SHELLS : MAX_SECONDARY_MAGS);
+    save_trooper_cfg(cfg);
+    refresh_unused_firearms_for_trooper(trooperName);
+}
+
 static void clear_active_firearms(void) {
     memset(g_firearms, 0, sizeof(g_firearms));
     g_firearmCount = 0;
     memset(g_gearItems, 0, sizeof(g_gearItems));
     g_gearItemCount = 0;
+    memset(g_coopRemoteCfgs, 0, sizeof(g_coopRemoteCfgs));
+    g_coopRemoteCfgCount = 0;
+    memset(g_coopSynced, 0, sizeof(g_coopSynced));
+    g_coopSyncedCount = 0;
+    g_coopOutHead = 0;
+    g_coopOutTail = 0;
 }
 
 static FirearmAmmoState* find_firearm_state(const void* firearm) {
@@ -1316,18 +1679,37 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
 
     GearSlotState* existing = find_gear_state(equipment);
     if (existing) {
+        int cur = gear_read_cur_count(existing);
         if (!existing->hasBeenUsed) {
-            int cur = gear_read_cur_count(existing);
-            if (existing->trooperNameResolved && cur < existing->customMax) {
-                existing->hasBeenUsed = true;
-            } else if (!existing->trooperNameResolved) {
+            if (!existing->trooperNameResolved) {
                 const char* name = get_trooper_name_from_entity_id(ownerId);
                 if (name[0]) {
                     apply_initial_gear_count(existing, name);
                     refresh_human_server_mobility_and_concealment(humanServer);
+                    return existing;
+                }
+            } else {
+                void* equipped = *(void**)((uint8_t*)humanServer + g_offHumanServerEquipped);
+                if (cur == existing->prevQty - 1 || (cur < existing->prevQty && equipped == existing->equipment)) {
+                    existing->hasBeenUsed = true;
+                } else if (cur == existing->nativeMax && existing->customMax != existing->nativeMax && equipped != existing->equipment) {
+                    /* Engine reset m_quantity back to template default on deploy transition — restore customMax */
+                    int32_t* pQty = (int32_t*)((uint8_t*)existing->equipment + g_offEqpQuantity);
+                    if (existing->kind == GEAR_STANDALONE_GL || existing->kind == GEAR_ROCKET) {
+                        *(uint16_t*)((uint8_t*)existing->equipment + g_offFirearmMagSizeProj) = (uint16_t)existing->customMax;
+                        *pQty = qty_pack(qty_get_bullets(*pQty), (uint16_t)existing->customMax);
+                    } else {
+                        *pQty = (int32_t)existing->customMax;
+                    }
+                    cur = existing->customMax;
                 }
             }
         }
+        existing->prevQty = cur;
+        /* Always mirror live server quantity to Human_Client::m_inventory[slot].quantity
+         * so radial wheel, tooltips, and GetUncommitedQuantityForItem stay 100% synced! */
+        int32_t rawQty = *(const int32_t*)((const uint8_t*)existing->equipment + g_offEqpQuantity);
+        sync_human_client_slot_quantity(ownerId, existing->slot, rawQty);
         return existing;
     }
 
@@ -1363,14 +1745,25 @@ static void ensure_human_firearms_tracked(void* humanServer) {
     uint32_t hid = *(const uint32_t*)((const uint8_t*)humanServer + g_offEntityId);
     void** eqpSlots = (void**)((uint8_t*)humanServer + g_offHumanServerInventory + g_offInvEquipment);
 
-    /* Strictly Primary (1) and Secondary (5) ONLY — MOUNTED_GUN (17 / DShK) is never registered */
+    /* Primary (1), Secondary (5), and SupportGear1/2/3 bullet firearms (e.g., Breacher Shotgun).
+     * MOUNTED_GUN (17 / DShK) is never registered. */
     if (eqpSlots[g_slotPrimary]) {
         register_firearm_for_human(humanServer, eqpSlots[g_slotPrimary], hid, (int32_t)g_slotPrimary);
     }
     if (eqpSlots[g_slotSecondary]) {
         register_firearm_for_human(humanServer, eqpSlots[g_slotSecondary], hid, (int32_t)g_slotSecondary);
     }
-    /* UtilityPouch1, UtilityPouch2, SupportGear1 */
+    for (int s = 0; s < 3; ++s) {
+        int64_t slot = support_slot_enum(s);
+        if (slot < 0 || slot >= 27) continue;
+        void* eqp = eqpSlots[slot];
+        if (!eqp) continue;
+        const void* tmpl = *(const void* const*)((const uint8_t*)eqp + g_offEqpTemplate);
+        if (template_is_support_firearm(tmpl, NULL, NULL)) {
+            register_firearm_for_human(humanServer, eqp, hid, (int32_t)slot);
+        }
+    }
+    /* UtilityPouch1, UtilityPouch2, SupportGear1 (grenades / explosives / rocket & GL launchers) */
     for (int g = 0; g < 3; ++g) {
         void* eqp = eqpSlots[gear_slot_enum(g)];
         if (eqp) register_gear_for_human(humanServer, eqp, hid, g);
@@ -1405,7 +1798,7 @@ static void remove_mag_at_ordered(FirearmAmmoState* st, int idx) {
 static bool firearm_can_reload(const FirearmAmmoState* st, int32_t curBullets) {
     if (!st) return true;
     if (st->isCyclic) return st->reserveRounds > 0;
-    if (!g_optSeparateMags) return st->reserveRounds > 0;
+    if (!get_effective_separate_mags(st->ownerId)) return st->reserveRounds > 0;
     int nextIdx = find_next_mag_index(st);
     if (nextIdx < 0) return false;
     int nextRounds = st->magRounds[nextIdx];
@@ -1440,34 +1833,36 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     void* sec = eqpSlots[g_slotSecondary];
 
     bool hasPri = false, priCyclic = false, hasGl = false;
-    int priCount = 0, nativeGlMax = 0, glCount = 0;
+    int priCount = 0, priMagSize = 0, nativeGlMax = 0, glCount = 0;
     if (pri) {
         const void* tmpl = *(const void* const*)((const uint8_t*)pri + g_offEqpTemplate);
         int32_t magSz = (int32_t)(*(const uint16_t*)((const uint8_t*)pri + g_offFirearmMagSize));
         if (magSz <= 0 && tmpl) magSz = template_get_mag_size(tmpl);
         if (tmpl && *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) == (int32_t)g_eqpTypeFirearm && magSz > 0) {
             hasPri = true;
+            priMagSize = magSz;
             priCyclic = template_is_cyclic_reload(pri) || template_is_cyclic_reload(tmpl);
-            priCount = get_trooper_reserve_count(name, true, priCyclic);
+            priCount = get_effective_reserve_count(hid, name, true, priCyclic);
             int32_t glDef = 0;
             if (template_detect_ubgl(tmpl, &glDef)) {
                 hasGl = true;
                 nativeGlMax = (glDef > 0) ? glDef : 5;
-                glCount = get_trooper_gl_total(name, nativeGlMax);
+                glCount = get_effective_gl_total(hid, name, nativeGlMax);
             }
         }
     }
 
     bool hasSec = false, secCyclic = false;
-    int secCount = 0;
+    int secCount = 0, secMagSize = 0;
     if (sec) {
         const void* tmpl = *(const void* const*)((const uint8_t*)sec + g_offEqpTemplate);
         int32_t magSz = (int32_t)(*(const uint16_t*)((const uint8_t*)sec + g_offFirearmMagSize));
         if (magSz <= 0 && tmpl) magSz = template_get_mag_size(tmpl);
         if (tmpl && *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) == (int32_t)g_eqpTypeFirearm && magSz > 0) {
             hasSec = true;
+            secMagSize = magSz;
             secCyclic = template_is_cyclic_reload(sec) || template_is_cyclic_reload(tmpl);
-            secCount = get_trooper_reserve_count(name, false, secCyclic);
+            secCount = get_effective_reserve_count(hid, name, false, secCyclic);
         }
     }
 
@@ -1483,15 +1878,37 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
         if (k != GEAR_NONE && nat > 0) {
             gearKinds[g] = k;
             gearNative[g] = nat;
-            gearCounts[g] = get_trooper_gear_total_count(name, g, k, nat);
+            gearCounts[g] = get_effective_gear_total(hid, name, g, k, nat);
         }
     }
 
+    int extraMob = 0;
+    float extraConceal = 0.0f;
+    for (int s = 0; s < 3; ++s) {
+        int64_t slot = support_slot_enum(s);
+        if (slot < 0 || slot >= 27 || !eqpSlots[slot]) continue;
+        const void* tmpl = *(const void* const*)((const uint8_t*)eqpSlots[slot] + g_offEqpTemplate);
+        int32_t magSz = 0;
+        bool isCyc = false;
+        if (!template_is_support_firearm(tmpl, &magSz, &isCyc)) continue;
+        int cnt = get_effective_support_firearm_count(hid, name, isCyc);
+        if (isCyc) {
+            int diff = cnt - BASELINE_SUPPORT_SHELLS;
+            if (g_optMobImpact) extraMob -= (int)roundf((float)diff * g_optMobPerShell);
+            if (g_optConcealImpact) extraConceal -= (float)diff * g_optConcealPerShell;
+        } else {
+            float refDiff = ((float)(cnt * magSz) - (float)BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            if (g_optMobImpact) extraMob -= (int)roundf(refDiff * g_optMobPerSecMag);
+            if (g_optConcealImpact) extraConceal -= refDiff * g_optConcealPerSecMag;
+        }
+        break;
+    }
+
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts) + extraConceal;
     }
 }
 
@@ -1606,7 +2023,8 @@ static void hook_firearm_update_post(DK2ML_Regs* regs, void* user) {
         int32_t startBullets = st->prevBullets;
         int32_t finalBullets = newBullets;
 
-        if (g_optSeparateMags) {
+        bool useSep = get_effective_separate_mags(st->ownerId);
+        if (useSep) {
             int nextIdx = find_next_mag_index(st);
             if (nextIdx >= 0) {
                 int32_t loadedFromMag = st->magRounds[nextIdx];
@@ -1646,7 +2064,7 @@ static void hook_firearm_update_post(DK2ML_Regs* regs, void* user) {
         if (!g_loggedFirstReload) {
             g_loggedFirstReload = true;
             g_api->Log("Reload processed (slot=%d, mode=%s, start=%d, dk2Refill=%d -> final=%d, gl=%u, remMags=%d, remRounds=%d)",
-                       st->slot, g_optSeparateMags ? "separate_mags" : "pooled_cod",
+                       st->slot, useSep ? "separate_mags" : "pooled_cod",
                        startBullets, newBullets, finalBullets, (unsigned)curProjs, st->magCount, st->reserveRounds);
         }
     }
@@ -1776,6 +2194,17 @@ static void update_customize_weapon_cache(const void* rosterTrooper) {
             gearChanged = true;
         }
     }
+    const char* supNames[3];
+    uint32_t supHashes[3];
+    for (int s = 0; s < 3; ++s) {
+        const uint8_t* se = invBase + (size_t)support_slot_enum(s) * g_szStaticStr48;
+        supNames[s] = (const char*)(se + g_offStaticStr48Buf);
+        supHashes[s] = *(const uint32_t*)(se + g_offStaticStr48Hash);
+        if (g_custCache.supGun[s].hash != supHashes[s] ||
+            strcmp(g_custCache.supGun[s].name, supNames[s]) != 0) {
+            gearChanged = true;
+        }
+    }
 
     if (g_custCache.trooperPtr == rosterTrooper &&
         g_custCache.primaryHash == priHash &&
@@ -1834,6 +2263,17 @@ static void update_customize_weapon_cache(const void* rosterTrooper) {
         g_custCache.gear[g].kind = classify_gear_template(gt, &nat);
         g_custCache.gear[g].nativeCount = nat;
     }
+    for (int s = 0; s < 3; ++s) {
+        g_custCache.supGun[s].hash = supHashes[s];
+        strncpy(g_custCache.supGun[s].name, supNames[s], sizeof(g_custCache.supGun[s].name) - 1);
+        g_custCache.supGun[s].name[sizeof(g_custCache.supGun[s].name) - 1] = '\0';
+        const void* st = lookup_equipment_template(supHashes[s], supNames[s]);
+        int32_t magSz = 0;
+        bool cyc = false;
+        g_custCache.supGun[s].valid = template_is_support_firearm(st, &magSz, &cyc);
+        g_custCache.supGun[s].magSize = magSz;
+        g_custCache.supGun[s].cyclic = cyc;
+    }
 
     if (g_custDetectLogCount < 12) {
         g_custDetectLogCount++;
@@ -1880,11 +2320,28 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
         }
     }
 
+    int extraMob = 0;
+    float extraConceal = 0.0f;
+    for (int s = 0; s < 3; ++s) {
+        if (!g_custCache.supGun[s].valid) continue;
+        int cnt = get_trooper_support_firearm_count(name, g_custCache.supGun[s].cyclic);
+        if (g_custCache.supGun[s].cyclic) {
+            int diff = cnt - BASELINE_SUPPORT_SHELLS;
+            if (g_optMobImpact) extraMob -= (int)roundf((float)diff * g_optMobPerShell);
+            if (g_optConcealImpact) extraConceal -= (float)diff * g_optConcealPerShell;
+        } else {
+            float refDiff = ((float)(cnt * g_custCache.supGun[s].magSize) - (float)BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+            if (g_optMobImpact) extraMob -= (int)roundf(refDiff * g_optMobPerSecMag);
+            if (g_optConcealImpact) extraConceal -= refDiff * g_optConcealPerSecMag;
+        }
+        break;
+    }
+
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, gearKinds, gearNative, gearCounts);
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts) + extraConceal;
     }
 }
 
@@ -2017,6 +2474,7 @@ static void hook_customize_on_paste_post(DK2ML_Regs* regs, void* user) {
         dstCfg->utility1 = srcCfg->utility1;
         dstCfg->utility2 = srcCfg->utility2;
         dstCfg->support1 = srcCfg->support1;
+        dstCfg->supportFirearm = srcCfg->supportFirearm;
         save_trooper_cfg(dstCfg);
         refresh_unused_firearms_for_trooper(dstName);
         trigger_customize_stats_refresh(dstTr);
@@ -2135,11 +2593,6 @@ static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
     if (ownerId == 0) return;
 
     void* gameServer = g_ppGameServer ? *g_ppGameServer : NULL;
-    if (!gameServer) return;
-    void* human = pool_lookup(gameServer, ownerId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
-    if (!human) return;
-
-    ensure_human_firearms_tracked(human);
     void* menuParent = g_api->GuiFind(wpMenu, "#menu_parent");
     if (!menuParent) return;
 
@@ -2149,6 +2602,42 @@ static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
     int nBtns = g_api->GuiChildren(menuParent, btns, 32);
     if (nBtns > 32) nBtns = 32;
     if (nBtns <= 0) return;
+
+    if (!gameServer) {
+        /* Co-op Guest path: patch radial wheel counters from host-synced state */
+        CoopSyncedTrooper* cs = find_coop_synced(ownerId, false);
+        void* gameClient = g_ppGameClient ? *g_ppGameClient : NULL;
+        void* hc = (gameClient && g_ppHumanClientType) ? pool_lookup(gameClient, ownerId, *g_ppHumanClientType) : NULL;
+        if (!cs || !cs->valid || !hc || g_szEqpClient == 0) return;
+
+        uint8_t* invBase = (uint8_t*)hc + g_offHumanClientInventory;
+        const void* priTmpl = *(const void* const*)(invBase + (size_t)g_slotPrimary * g_szEqpClient + g_offEqpClientItem);
+        int32_t natGl = 0;
+        if (priTmpl && template_detect_ubgl(priTmpl, &natGl) && cs->glMax >= 0) {
+            if (natGl <= 0) natGl = 5;
+            int curGl = (cs->glCur >= 0) ? cs->glCur : cs->glMax;
+            patch_waypoint_menu_button_for_item(btns, btnClaimed, nBtns,
+                                                (int32_t)g_actionGrenadeLauncher,
+                                                curGl, natGl, cs->glMax, ownerId);
+        }
+        for (int g = 0; g < 3; ++g) {
+            if (cs->gearMax[g] < 0) continue;
+            const void* gt = *(const void* const*)(invBase + (size_t)gear_slot_enum(g) * g_szEqpClient + g_offEqpClientItem);
+            int32_t nat = 0;
+            GearItemKind k = classify_gear_template(gt, &nat);
+            if (k == GEAR_NONE || nat <= 0) continue;
+            int curVal = (cs->gearCur[g] >= 0) ? cs->gearCur[g] : cs->gearMax[g];
+            patch_waypoint_menu_button_for_item(btns, btnClaimed, nBtns,
+                                                gear_kind_action_type(k),
+                                                curVal, nat, cs->gearMax[g], ownerId);
+        }
+        return;
+    }
+
+    void* human = pool_lookup(gameServer, ownerId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
+    if (!human) return;
+
+    ensure_human_firearms_tracked(human);
 
     void** eqpSlots = (void**)((uint8_t*)human + g_offHumanServerInventory + g_offInvEquipment);
 
@@ -2244,6 +2733,47 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
             }
         }
         return n;
+    }
+
+    /* Path A2: Co-op Guest synced trooper (when gameServer == NULL) */
+    if (!gameServer) {
+        void* gameClient = g_ppGameClient ? *g_ppGameClient : NULL;
+        for (int i = 0; i < g_coopSyncedCount; ++i) {
+            CoopSyncedTrooper* cs = &g_coopSynced[i];
+            if (!cs->valid) continue;
+            const char* name = get_trooper_name_from_entity_id(cs->entityId);
+            if (!name[0] || _stricmp(name, trooperName) != 0) continue;
+            void* hc = (gameClient && g_ppHumanClientType) ? pool_lookup(gameClient, cs->entityId, *g_ppHumanClientType) : NULL;
+            if (!hc || g_szEqpClient == 0) break;
+            uint8_t* invBase = (uint8_t*)hc + g_offHumanClientInventory;
+            int n = 0;
+            const void* priTmpl = *(const void* const*)(invBase + (size_t)g_slotPrimary * g_szEqpClient + g_offEqpClientItem);
+            int32_t natGl = 0;
+            if (priTmpl && template_detect_ubgl(priTmpl, &natGl) && cs->glCur >= 0 && n < 4) {
+                out[n].isCustom = true;
+                out[n].count = cs->glCur;
+                n++;
+            }
+            for (int g = 0; g < 3 && n < 4; ++g) {
+                const void* gt = *(const void* const*)(invBase + (size_t)gear_slot_enum(g) * g_szEqpClient + g_offEqpClientItem);
+                if (!gt) continue;
+                int32_t nat = 0;
+                GearItemKind k = classify_gear_template(gt, &nat);
+                if (k != GEAR_NONE && cs->gearCur[g] >= 0) {
+                    out[n].isCustom = true;
+                    out[n].count = cs->gearCur[g];
+                    n++;
+                } else {
+                    int32_t et = *(const int32_t*)((const uint8_t*)gt + g_offEqpTmplType);
+                    if (et == (int32_t)g_eqpTypeGrenade || et == (int32_t)g_eqpTypeExplosive) {
+                        out[n].isCustom = false;
+                        out[n].count = 0;
+                        n++;
+                    }
+                }
+            }
+            return n;
+        }
     }
 
     /* Path B: Roster trooper hovered on Deployment screen before placing on map */
@@ -2418,7 +2948,7 @@ static void position_widget_in_weapon_card(void* widgetItem, void* weaponCard, b
 }
 
 static void position_gear_widget_in_card(void* widgetItem, void* gearCard, int gearIdx) {
-    if (!widgetItem || !gearCard || gearIdx < 0 || gearIdx > 2) return;
+    if (!widgetItem || !gearCard || gearIdx < 0 || gearIdx > 4) return;
 
     void* cardParent = g_api->GuiParent(gearCard);
     if (!cardParent) return;
@@ -2486,7 +3016,20 @@ static void refresh_loadout_value_texts(void* tr) {
     void* gearVals[3] = { g_uiUp1Val, g_uiUp2Val, g_uiSg1Val };
     char* gearLast[3] = { g_lastUp1ValText, g_lastUp2ValText, g_lastSg1ValText };
     for (int g = 0; g < 3; ++g) {
-        if (!gearVals[g] || g_custCache.gear[g].kind == GEAR_NONE) continue;
+        if (!gearVals[g]) continue;
+        if (g == 2 && g_custCache.supGun[0].valid) {
+            bool cyc = g_custCache.supGun[0].cyclic;
+            int v = get_trooper_support_firearm_count(name, cyc);
+            char buf[16];
+            snprintf(buf, sizeof(buf), cyc ? "%dS" : "%d", v);
+            if (strcmp(buf, gearLast[2]) != 0) {
+                strncpy(gearLast[2], buf, 15);
+                gearLast[2][15] = '\0';
+                g_api->GuiSetText(gearVals[2], buf);
+            }
+            continue;
+        }
+        if (g_custCache.gear[g].kind == GEAR_NONE) continue;
         int v = get_trooper_gear_ui_count(name, g, g_custCache.gear[g].kind, g_custCache.gear[g].nativeCount);
         char buf[16];
         snprintf(buf, sizeof(buf), "%d", v);
@@ -2496,11 +3039,26 @@ static void refresh_loadout_value_texts(void* tr) {
             g_api->GuiSetText(gearVals[g], buf);
         }
     }
+
+    void* supVals[2] = { g_uiSg2Val, g_uiSg3Val };
+    char* supLast[2] = { g_lastSg2ValText, g_lastSg3ValText };
+    for (int s = 1; s <= 2; ++s) {
+        if (!supVals[s - 1] || !g_custCache.supGun[s].valid) continue;
+        bool cyc = g_custCache.supGun[s].cyclic;
+        int v = get_trooper_support_firearm_count(name, cyc);
+        char buf[16];
+        snprintf(buf, sizeof(buf), cyc ? "%dS" : "%d", v);
+        if (strcmp(buf, supLast[s - 1]) != 0) {
+            strncpy(supLast[s - 1], buf, 15);
+            supLast[s - 1][15] = '\0';
+            g_api->GuiSetText(supVals[s - 1], buf);
+        }
+    }
 }
 
 /* user tags:
  *   0=Sec-, 1=Sec+, 2=Pri-, 3=Pri+, 4=GL-, 5=GL+,
- *   6=UP1-, 7=UP1+, 8=UP2-, 9=UP2+, 10=SG1-, 11=SG1+ */
+ *   6=UP1-, 7=UP1+, 8=UP2-, 9=UP2+, 10=SG1-, 11=SG1+, 12=SG2-, 13=SG2+, 14=SG3-, 15=SG3+ */
 static void on_reserve_button_click(void* item, float cursorX, float cursorY, void* user) {
     (void)item;
     (void)cursorX;
@@ -2517,8 +3075,39 @@ static void on_reserve_button_click(void* item, float cursorX, float cursorY, vo
     const char* name = get_trooper_name_from_roster(tr);
     load_trooper_cfg_from_ini(name);
 
+    if (tag >= 12u && tag <= 15u) {
+        int supIdx = (tag <= 13u) ? 1 : 2;
+        if (!g_custCache.supGun[supIdx].valid) return;
+        bool cyc = g_custCache.supGun[supIdx].cyclic;
+        bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        int step = (cyc && shiftDown) ? clamp_int(g_optShellShiftStep, 2, 12) : 1;
+        int cur = get_trooper_support_firearm_count(name, cyc);
+        int next = isPlus ? (cur + step) : (cur - step);
+        set_trooper_support_firearm_count(name, cyc, next);
+        refresh_loadout_value_texts(tr);
+        trigger_customize_stats_refresh(tr);
+        g_api->Log("Reserve updated: trooper='%s' %s %s -> %d%s",
+                   name, gear_slot_label(supIdx + 2), isPlus ? "+" : "-",
+                   get_trooper_support_firearm_count(name, cyc), cyc ? " shells" : " mags");
+        return;
+    }
+
     if (tag >= 6u && tag <= 11u) {
         int gearIdx = (int)((tag - 6u) / 2u);
+        if (gearIdx == 2 && g_custCache.supGun[0].valid) {
+            bool cyc = g_custCache.supGun[0].cyclic;
+            bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            int step = (cyc && shiftDown) ? clamp_int(g_optShellShiftStep, 2, 12) : 1;
+            int cur = get_trooper_support_firearm_count(name, cyc);
+            int next = isPlus ? (cur + step) : (cur - step);
+            set_trooper_support_firearm_count(name, cyc, next);
+            refresh_loadout_value_texts(tr);
+            trigger_customize_stats_refresh(tr);
+            g_api->Log("Reserve updated: trooper='%s' SupportGear1(Firearm) %s -> %d%s",
+                       name, isPlus ? "+" : "-",
+                       get_trooper_support_firearm_count(name, cyc), cyc ? " shells" : " mags");
+            return;
+        }
         GearItemKind kind = g_custCache.gear[gearIdx].kind;
         if (kind == GEAR_NONE) return;
         int nativeMax = g_custCache.gear[gearIdx].nativeCount;
@@ -2571,12 +3160,15 @@ static void reset_gui_handles(void) {
     g_loggedGuiAttachGl = false;
     g_loggedGuiAttachSec = false;
     g_loggedGuiAttachGear[0] = g_loggedGuiAttachGear[1] = g_loggedGuiAttachGear[2] = false;
+    g_loggedGuiAttachGear[3] = g_loggedGuiAttachGear[4] = false;
     g_uiPriRoot = g_uiPriVal = g_uiPriMinus = g_uiPriPlus = NULL;
     g_uiGlRoot  = g_uiGlVal  = g_uiGlMinus  = g_uiGlPlus  = NULL;
     g_uiSecRoot = g_uiSecVal = g_uiSecMinus = g_uiSecPlus = NULL;
     g_uiUp1Root = g_uiUp1Val = g_uiUp1Minus = g_uiUp1Plus = NULL;
     g_uiUp2Root = g_uiUp2Val = g_uiUp2Minus = g_uiUp2Plus = NULL;
     g_uiSg1Root = g_uiSg1Val = g_uiSg1Minus = g_uiSg1Plus = NULL;
+    g_uiSg2Root = g_uiSg2Val = g_uiSg2Minus = g_uiSg2Plus = NULL;
+    g_uiSg3Root = g_uiSg3Val = g_uiSg3Minus = g_uiSg3Plus = NULL;
     memset(g_uiHudLabels, 0, sizeof(g_uiHudLabels));
     memset(g_uiHudLabelParents, 0, sizeof(g_uiHudLabelParents));
     g_lastPriValText[0] = '\0';
@@ -2585,6 +3177,8 @@ static void reset_gui_handles(void) {
     g_lastUp1ValText[0] = '\0';
     g_lastUp2ValText[0] = '\0';
     g_lastSg1ValText[0] = '\0';
+    g_lastSg2ValText[0] = '\0';
+    g_lastSg3ValText[0] = '\0';
     memset(g_lastHudText, 0, sizeof(g_lastHudText));
 }
 
@@ -2621,6 +3215,16 @@ static void ensure_gui_widgets_bound(void) {
     g_uiSg1Minus = g_api->GuiFind(g_uiSg1Root, "#rac_sg1_minus");
     g_uiSg1Plus  = g_api->GuiFind(g_uiSg1Root, "#rac_sg1_plus");
 
+    g_uiSg2Root  = g_api->GuiFind(NULL, "#rac_sg2_reserve");
+    g_uiSg2Val   = g_api->GuiFind(g_uiSg2Root, "#rac_sg2_val");
+    g_uiSg2Minus = g_api->GuiFind(g_uiSg2Root, "#rac_sg2_minus");
+    g_uiSg2Plus  = g_api->GuiFind(g_uiSg2Root, "#rac_sg2_plus");
+
+    g_uiSg3Root  = g_api->GuiFind(NULL, "#rac_sg3_reserve");
+    g_uiSg3Val   = g_api->GuiFind(g_uiSg3Root, "#rac_sg3_val");
+    g_uiSg3Minus = g_api->GuiFind(g_uiSg3Root, "#rac_sg3_minus");
+    g_uiSg3Plus  = g_api->GuiFind(g_uiSg3Root, "#rac_sg3_plus");
+
     for (int i = 0; i < MAX_HUD_RESERVE_SLOTS; ++i) {
         char name[32];
         snprintf(name, sizeof(name), "#rac_hud_res_%d", i);
@@ -2644,6 +3248,10 @@ static void ensure_gui_widgets_bound(void) {
     if (g_uiUp2Plus)  g_api->GuiSetCallback(g_uiUp2Plus,  (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)9u);
     if (g_uiSg1Minus) g_api->GuiSetCallback(g_uiSg1Minus, (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)10u);
     if (g_uiSg1Plus)  g_api->GuiSetCallback(g_uiSg1Plus,  (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)11u);
+    if (g_uiSg2Minus) g_api->GuiSetCallback(g_uiSg2Minus, (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)12u);
+    if (g_uiSg2Plus)  g_api->GuiSetCallback(g_uiSg2Plus,  (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)13u);
+    if (g_uiSg3Minus) g_api->GuiSetCallback(g_uiSg3Minus, (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)14u);
+    if (g_uiSg3Plus)  g_api->GuiSetCallback(g_uiSg3Plus,  (int)g_guiEventClick, on_reserve_button_click, (void*)(uintptr_t)15u);
 
     g_guiAttached = true;
 }
@@ -2673,7 +3281,8 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
 
     void* profilesRoot = *(void**)((uint8_t*)gameGui + g_offGameGuiHudProfiles);
     void* gameServer = g_ppGameServer ? *g_ppGameServer : NULL;
-    if (!profilesRoot || !gameServer || !is_gui_item_visible(profilesRoot)) {
+    void* gameClient = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (!profilesRoot || (!gameServer && !gameClient) || !is_gui_item_visible(profilesRoot)) {
         for (int i = 0; i < MAX_HUD_RESERVE_SLOTS; ++i) {
             if (g_uiHudLabels[i]) g_api->GuiShow(g_uiHudLabels[i], 0);
         }
@@ -2702,15 +3311,54 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
         uint32_t entId = humIds[i];
         if (!profileItem || entId == 0 || !g_api->GuiIsShown(profileItem)) continue;
 
-        void* human = pool_lookup(gameServer, entId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
-        if (!human) continue;
+        bool isCyclic = false;
+        bool useSeparateMags = g_optSeparateMags;
+        int32_t dispMags = 0;
+        int32_t dispRounds = 0;
+        int32_t dispSlot = -1;
 
-        ensure_human_firearms_tracked(human);
-        void* equipped = *(void**)((uint8_t*)human + g_offHumanServerEquipped);
-        if (!equipped) continue;
+        if (gameServer) {
+            void* human = pool_lookup(gameServer, entId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
+            if (!human) continue;
 
-        FirearmAmmoState* st = find_firearm_state(equipped);
-        if (!st) continue;
+            ensure_human_firearms_tracked(human);
+            void* equipped = *(void**)((uint8_t*)human + g_offHumanServerEquipped);
+            if (!equipped) continue;
+
+            FirearmAmmoState* st = find_firearm_state(equipped);
+            if (!st) continue;
+            useSeparateMags = get_effective_separate_mags(entId);
+            isCyclic = st->isCyclic;
+            dispMags = st->magCount;
+            dispRounds = st->reserveRounds;
+            dispSlot = st->slot;
+        } else {
+            /* Co-op Guest path: render exact host-synced reserve state & host's reload style */
+            CoopSyncedTrooper* cs = find_coop_synced(entId, false);
+            if (!cs || !cs->valid) continue;
+            useSeparateMags = cs->separateMags;
+            void* hc = (gameClient && g_ppHumanClientType) ? pool_lookup(gameClient, entId, *g_ppHumanClientType) : NULL;
+            if (!hc || g_offHumanClientEqpSlot < 0) continue;
+            int32_t eqSlot = *(const int32_t*)((const uint8_t*)hc + g_offHumanClientEqpSlot);
+            if (eqSlot == (int32_t)g_slotPrimary) {
+                isCyclic = cs->primaryCyclic;
+                dispMags = cs->priMags;
+                dispRounds = cs->priRounds;
+                dispSlot = eqSlot;
+            } else if (eqSlot == (int32_t)g_slotSecondary) {
+                isCyclic = cs->secondaryCyclic;
+                dispMags = cs->secMags;
+                dispRounds = cs->secRounds;
+                dispSlot = eqSlot;
+            } else if (cs->supSlot >= 0 && eqSlot == cs->supSlot) {
+                isCyclic = cs->supCyclic;
+                dispMags = cs->supMags;
+                dispRounds = cs->supRounds;
+                dispSlot = eqSlot;
+            } else {
+                continue;
+            }
+        }
 
         void* weaponPanel = g_api->GuiFind(profileItem, "#Weapon");
         if (!weaponPanel) continue;
@@ -2725,10 +3373,10 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
         }
 
         char buf[24];
-        if (!st->isCyclic && g_optSeparateMags) {
-            snprintf(buf, sizeof(buf), "[%d]", st->magCount);
+        if (!isCyclic && useSeparateMags) {
+            snprintf(buf, sizeof(buf), "[%d]", dispMags);
         } else {
-            snprintf(buf, sizeof(buf), "(%d)", st->reserveRounds);
+            snprintf(buf, sizeof(buf), "(%d)", dispRounds);
         }
 
         if (strcmp(buf, g_lastHudText[usedSlot]) != 0) {
@@ -2740,7 +3388,7 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
 
         if (!g_loggedFirstHud) {
             g_loggedFirstHud = true;
-            g_api->Log("HUD reserve label shown (trooper=%u, slot=%d, text='%s')", entId, st->slot, buf);
+            g_api->Log("HUD reserve label shown (trooper=%u, slot=%d, text='%s')", entId, dispSlot, buf);
         }
         usedSlot++;
     }
@@ -2750,12 +3398,978 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
     }
 }
 
+/* --- Co-op Two-Way Sync Engine (Host <-> Guest; Silent Over Native Reliable Channel) --- */
+
+static bool is_coop_guest(void) {
+    if (!g_ppGameClient || !*g_ppGameClient) return false;
+    if (g_ppGameServer && *g_ppGameServer) return false;
+    if (g_offGameClientServer < 0 || g_offGcServerState < 0 || g_offGcServerClientIndex < 0) return false;
+    const uint8_t* gc = (const uint8_t*)(*g_ppGameClient);
+    const uint8_t* srv = gc + g_offGameClientServer;
+    int32_t st = *(const int32_t*)(srv + g_offGcServerState);
+    int32_t idx = *(const int32_t*)(srv + g_offGcServerClientIndex);
+    return (st == (int32_t)g_gcServerConnected && idx > 0);
+}
+
+static bool is_coop_host(void) {
+    if (!g_ppGameServer || !*g_ppGameServer) return false;
+    if (g_offGameServerClients < 0 || g_offServerClientState < 0 || g_szServerClient == 0) return false;
+    const uint8_t* gs = (const uint8_t*)(*g_ppGameServer);
+    const uint8_t* clients = gs + g_offGameServerClients;
+    for (int i = 1; i < 4; ++i) {
+        int32_t st = *(const int32_t*)(clients + (size_t)i * g_szServerClient + g_offServerClientState);
+        if (st >= (int32_t)g_srvClientConnected) return true;
+    }
+    return false;
+}
+
+static void coop_queue_msg(const char* msg) {
+    if (!msg || !msg[0]) return;
+    int nextTail = (g_coopOutTail + 1) % COOP_OUT_QUEUE_CAP;
+    if (nextTail == g_coopOutHead) return; /* drop if queue full */
+    strncpy(g_coopOutQueue[g_coopOutTail], msg, 62);
+    g_coopOutQueue[g_coopOutTail][62] = '\0';
+    g_coopOutTail = nextTail;
+}
+
+static void coop_flush_out_queue(void) {
+    if (g_coopOutHead == g_coopOutTail) return;
+    if (!g_fnNetSendChatMessage || !g_ppGameClient || !*g_ppGameClient) {
+        g_coopOutHead = g_coopOutTail = 0;
+        return;
+    }
+    if (!is_coop_host() && !is_coop_guest()) {
+        g_coopOutHead = g_coopOutTail = 0;
+        return;
+    }
+    void* gc = *g_ppGameClient;
+    int sent = 0;
+    while (g_coopOutHead != g_coopOutTail && sent < 4) {
+        g_fnNetSendChatMessage(gc, g_coopOutQueue[g_coopOutHead]);
+        g_coopOutHead = (g_coopOutHead + 1) % COOP_OUT_QUEUE_CAP;
+        sent++;
+    }
+}
+
+static void coop_host_apply_remote_cfg_to_human(uint32_t entityId) {
+    if (!g_ppGameServer || !*g_ppGameServer || entityId == 0) return;
+    void* gameServer = *g_ppGameServer;
+    void* human = pool_lookup(gameServer, entityId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
+    if (!human) return;
+    ensure_human_firearms_tracked(human);
+    const char* name = get_trooper_name_from_entity_id(entityId);
+    for (int i = 0; i < g_firearmCount; ++i) {
+        if (g_firearms[i].ownerId == entityId && !g_firearms[i].hasBeenUsed) {
+            apply_initial_reserve_to_state(&g_firearms[i], name);
+        }
+    }
+    for (int i = 0; i < g_gearItemCount; ++i) {
+        if (g_gearItems[i].ownerId == entityId && !g_gearItems[i].hasBeenUsed) {
+            apply_initial_gear_count(&g_gearItems[i], name);
+        }
+    }
+    refresh_human_server_mobility_and_concealment(human);
+    CoopSyncedTrooper* cs = find_coop_synced(entityId, true);
+    if (cs) cs->lastHostSendHash = 0; /* force immediate host->guest re-broadcast */
+}
+
+static void coop_guest_apply_synced_to_client_inventory(uint32_t entityId, const CoopSyncedTrooper* cs) {
+    if (!cs || !cs->valid || entityId == 0 || g_szEqpClient == 0) return;
+    void* gameClient = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (!gameClient || !g_ppHumanClientType) return;
+    void* hc = pool_lookup(gameClient, entityId, *g_ppHumanClientType);
+    if (!hc) return;
+
+    uint8_t* invBase = (uint8_t*)hc + g_offHumanClientInventory;
+    if (cs->glCur >= 0) {
+        uint8_t* pri = invBase + (size_t)g_slotPrimary * g_szEqpClient;
+        if (*(const void* const*)(pri + g_offEqpClientItem)) {
+            int32_t* pQty = (int32_t*)(pri + g_offEqpClientQty);
+            *pQty = qty_pack(qty_get_bullets(*pQty), (uint16_t)cs->glCur);
+        }
+    }
+    for (int g = 0; g < 3; ++g) {
+        if (cs->gearCur[g] < 0) continue;
+        int32_t slot = (int32_t)gear_slot_enum(g);
+        uint8_t* ge = invBase + (size_t)slot * g_szEqpClient;
+        const void* tmpl = *(const void* const*)(ge + g_offEqpClientItem);
+        if (!tmpl) continue;
+        GearItemKind k = classify_gear_template(tmpl, NULL);
+        int32_t* pQty = (int32_t*)(ge + g_offEqpClientQty);
+        if (k == GEAR_STANDALONE_GL || k == GEAR_ROCKET) {
+            *pQty = qty_pack(qty_get_bullets(*pQty), (uint16_t)cs->gearCur[g]);
+        } else if (k != GEAR_NONE) {
+            *pQty = cs->gearCur[g];
+        }
+    }
+}
+
+static void coop_handle_sync_msg(const char* txt) {
+    if (!txt || txt[0] != '\x01' || txt[1] != 'R') return;
+    char kind = txt[2];
+    const char* payload = txt + 3;
+
+    if (kind == 'C') {
+        /* Guest -> Host trooper config + guest's reload style + support firearm:
+         * \x01RC<eid>:<pm>,<ps>,<sm>,<ss>,<gl>,<u1>,<u2>,<sg1>,<sep>,<sf> */
+        if (!is_coop_host()) return;
+        unsigned int eid = 0;
+        int pm = -1, ps = -1, sm = -1, ss = -1, gl = -1, u1 = -1, u2 = -1, sg1 = -1, sep = -1, sf = -1;
+        int parsed = sscanf(payload, "%u:%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &eid, &pm, &ps, &sm, &ss, &gl, &u1, &u2, &sg1, &sep, &sf);
+        if (parsed >= 9 && eid > 0) {
+            CoopRemoteCfg* rc = find_coop_remote_cfg((uint32_t)eid, true);
+            if (rc) {
+                rc->valid = true;
+                rc->separateMags = (parsed >= 10 && sep >= 0) ? (int8_t)(sep != 0 ? 1 : 0) : -1;
+                rc->primaryMags = pm;
+                rc->primaryShells = ps;
+                rc->secondaryMags = sm;
+                rc->secondaryShells = ss;
+                rc->primaryGl = gl;
+                rc->utility1 = u1;
+                rc->utility2 = u2;
+                rc->support1 = sg1;
+                rc->supportFirearm = (parsed >= 11) ? sf : -1;
+                coop_host_apply_remote_cfg_to_human((uint32_t)eid);
+            }
+        }
+    } else if (kind == 'B') {
+        /* Host -> Guest support firearm (Breacher Shotgun) sync: \x01RB<eid>:<slot>,<cy>,<mags>,<rounds> */
+        if (!is_coop_guest()) return;
+        unsigned int eid = 0;
+        int sSlot = -1, sCy = 1, sM = 0, sR = 0;
+        if (sscanf(payload, "%u:%d,%d,%d,%d", &eid, &sSlot, &sCy, &sM, &sR) == 5 && eid > 0) {
+            CoopSyncedTrooper* cs = find_coop_synced((uint32_t)eid, true);
+            if (cs) {
+                cs->valid = true;
+                cs->supSlot = sSlot;
+                cs->supCyclic = (sCy != 0);
+                cs->supMags = sM;
+                cs->supRounds = sR;
+            }
+        }
+    } else if (kind == 'A') {
+        /* Host -> Guest ammo + reload-style sync: \x01RA<eid>:<sep>,<pCy>,<pM>,<pR>,<sCy>,<sM>,<sR> */
+        if (!is_coop_guest()) return;
+        unsigned int eid = 0;
+        int sep = 1, pCy = 0, pM = 0, pR = 0, sCy = 0, sM = 0, sR = 0;
+        if (sscanf(payload, "%u:%d,%d,%d,%d,%d,%d,%d", &eid, &sep, &pCy, &pM, &pR, &sCy, &sM, &sR) == 8 && eid > 0) {
+            CoopSyncedTrooper* cs = find_coop_synced((uint32_t)eid, true);
+            if (cs) {
+                cs->valid = true;
+                cs->separateMags = (sep != 0);
+                cs->primaryCyclic = (pCy != 0);
+                cs->priMags = pM;
+                cs->priRounds = pR;
+                cs->secondaryCyclic = (sCy != 0);
+                cs->secMags = sM;
+                cs->secRounds = sR;
+            }
+        }
+    } else if (kind == 'G') {
+        /* Host -> Guest gear+mob/conc sync: \x01RG<eid>:<glC>/<glM>,<u1C>/<u1M>,<u2C>/<u2M>,<s1C>/<s1M>,<mob>,<c10> */
+        if (!is_coop_guest()) return;
+        unsigned int eid = 0;
+        int glC = -1, glM = -1, u1C = -1, u1M = -1, u2C = -1, u2M = -1, s1C = -1, s1M = -1, mob = 0, c10 = 0;
+        if (sscanf(payload, "%u:%d/%d,%d/%d,%d/%d,%d/%d,%d,%d",
+                   &eid, &glC, &glM, &u1C, &u1M, &u2C, &u2M, &s1C, &s1M, &mob, &c10) == 11 && eid > 0) {
+            CoopSyncedTrooper* cs = find_coop_synced((uint32_t)eid, true);
+            if (cs) {
+                cs->valid = true;
+                cs->glCur = glC;
+                cs->glMax = glM;
+                cs->gearCur[0] = u1C; cs->gearMax[0] = u1M;
+                cs->gearCur[1] = u2C; cs->gearMax[1] = u2M;
+                cs->gearCur[2] = s1C; cs->gearMax[2] = s1M;
+                cs->mobDelta = mob;
+                cs->concealDelta = (float)c10 * 0.1f;
+                coop_guest_apply_synced_to_client_inventory((uint32_t)eid, cs);
+            }
+        }
+    }
+}
+
+static void coop_tick_sync(void) {
+    if (!g_optEnabled) return;
+    coop_flush_out_queue();
+
+    DWORD nowTick = GetTickCount();
+    if ((nowTick - g_coopLastPollTick) < 250u) return;
+    g_coopLastPollTick = nowTick;
+
+    if (is_coop_host()) {
+        void* gameServer = *g_ppGameServer;
+        if (!gameServer || !g_ppHumanServerType || !*g_ppHumanServerType) return;
+        void** pool = (void**)((uint8_t*)gameServer + g_offEntityPool);
+        void* hType = *g_ppHumanServerType;
+
+        for (uint32_t id = 1; id < ENTITY_POOL_CAP; ++id) {
+            void* human = pool[id];
+            if (!human) continue;
+            if (entity_get_type(human) != hType) continue;
+            if (*(const int32_t*)((const uint8_t*)human + g_offHumanServerType) != (int32_t)g_humanTypeGoodGuy) continue;
+
+            ensure_human_firearms_tracked(human);
+            void** eqpSlots = (void**)((uint8_t*)human + g_offHumanServerInventory + g_offInvEquipment);
+
+            int pCy = 0, pM = 0, pR = 0, sCy = 0, sM = 0, sR = 0;
+            int glC = -1, glM = -1;
+            int gC[3] = {-1, -1, -1};
+            int gM[3] = {-1, -1, -1};
+
+            if (eqpSlots[g_slotPrimary]) {
+                FirearmAmmoState* st = find_firearm_state(eqpSlots[g_slotPrimary]);
+                if (st) {
+                    pCy = st->isCyclic ? 1 : 0;
+                    pM = st->magCount;
+                    pR = st->reserveRounds;
+                    if (st->hasGl) {
+                        int32_t rq = *(const int32_t*)((const uint8_t*)st->firearm + g_offEqpQuantity);
+                        glC = (int)qty_get_projectiles(rq);
+                        glM = st->glMax;
+                    }
+                }
+            }
+            if (eqpSlots[g_slotSecondary]) {
+                FirearmAmmoState* st = find_firearm_state(eqpSlots[g_slotSecondary]);
+                if (st) {
+                    sCy = st->isCyclic ? 1 : 0;
+                    sM = st->magCount;
+                    sR = st->reserveRounds;
+                }
+            }
+            for (int g = 0; g < 3; ++g) {
+                void* eqp = eqpSlots[gear_slot_enum(g)];
+                if (!eqp) continue;
+                GearSlotState* gs = find_gear_state(eqp);
+                if (gs) {
+                    gC[g] = gear_read_cur_count(gs);
+                    gM[g] = gs->customMax;
+                }
+            }
+
+            int supSlot = -1, supCy = 1, supM = 0, supR = 0;
+            for (int s = 0; s < 3; ++s) {
+                int64_t sl = support_slot_enum(s);
+                if (sl < 0 || sl >= 27 || !eqpSlots[sl]) continue;
+                FirearmAmmoState* fst = find_firearm_state(eqpSlots[sl]);
+                if (fst) {
+                    supSlot = (int)sl;
+                    supCy = fst->isCyclic ? 1 : 0;
+                    supM = fst->magCount;
+                    supR = fst->reserveRounds;
+                    break;
+                }
+            }
+
+            int mobDelta = 0;
+            float concDelta = 0.0f;
+            compute_human_server_loadout_deltas(human, &mobDelta, &concDelta);
+            int c10 = (int)roundf(concDelta * 10.0f);
+
+            int sep = get_effective_separate_mags(id) ? 1 : 0;
+            uint32_t h = 2166136261u;
+            int vals[21] = { sep, pCy, pM, pR, sCy, sM, sR, glC, glM, gC[0], gM[0], gC[1], gM[1], gC[2], gM[2], mobDelta, c10, supSlot, supCy, supM, supR };
+            for (int k = 0; k < 21; ++k) {
+                h ^= (uint32_t)(vals[k] + 1000);
+                h *= 16777619u;
+            }
+            if (h == 0) h = 1;
+
+            CoopSyncedTrooper* cs = find_coop_synced(id, true);
+            if (!cs) continue;
+            if (cs->lastHostSendHash != h || (nowTick - cs->lastHostSendTick) >= 2500u) {
+                cs->lastHostSendHash = h;
+                cs->lastHostSendTick = nowTick;
+                char msgA[64], msgG[64];
+                snprintf(msgA, sizeof(msgA), "\x01RA%u:%d,%d,%d,%d,%d,%d,%d", id, sep, pCy, pM, pR, sCy, sM, sR);
+                snprintf(msgG, sizeof(msgG), "\x01RG%u:%d/%d,%d/%d,%d/%d,%d/%d,%d,%d",
+                         id, glC, glM, gC[0], gM[0], gC[1], gM[1], gC[2], gM[2], mobDelta, c10);
+                coop_queue_msg(msgA);
+                coop_queue_msg(msgG);
+                if (supSlot >= 0) {
+                    char msgB[64];
+                    snprintf(msgB, sizeof(msgB), "\x01RB%u:%d,%d,%d,%d", id, supSlot, supCy, supM, supR);
+                    coop_queue_msg(msgB);
+                }
+            }
+        }
+    } else if (is_coop_guest()) {
+        void* gameClient = *g_ppGameClient;
+        if (!gameClient || !g_ppHumanClientType || !*g_ppHumanClientType) return;
+        void** pool = (void**)((uint8_t*)gameClient + g_offEntityPool);
+        void* hcType = *g_ppHumanClientType;
+
+        for (uint32_t id = 1; id < ENTITY_POOL_CAP; ++id) {
+            void* hc = pool[id];
+            if (!hc) continue;
+            if (entity_get_type(hc) != hcType) continue;
+            if (g_fnCanLocalClientControl && !g_fnCanLocalClientControl(hc)) continue;
+
+            const char* name = read_static_str48((const uint8_t*)hc + g_offHumanClientHumanId + g_offHumanIdName);
+            if (!name[0]) continue;
+            load_trooper_cfg_from_ini(name);
+            TrooperReserveConfig* cfg = find_or_create_trooper_cfg(name, false);
+
+            int pm  = (cfg && cfg->primaryMags >= 0)     ? cfg->primaryMags     : g_optDefaultPrimaryMags;
+            int ps  = (cfg && cfg->primaryShells >= 0)   ? cfg->primaryShells   : g_optDefaultShells;
+            int sm  = (cfg && cfg->secondaryMags >= 0)   ? cfg->secondaryMags   : g_optDefaultSecondaryMags;
+            int ss  = (cfg && cfg->secondaryShells >= 0) ? cfg->secondaryShells : g_optDefaultShells;
+            int gl  = (cfg && cfg->primaryGl >= 0)       ? cfg->primaryGl       : -1;
+            int u1  = (cfg && cfg->utility1 >= 0)        ? cfg->utility1        : -1;
+            int u2  = (cfg && cfg->utility2 >= 0)        ? cfg->utility2        : -1;
+            int sg1 = (cfg && cfg->support1 >= 0)        ? cfg->support1        : -1;
+
+            int sep = g_optSeparateMags ? 1 : 0;
+            int sf  = (cfg && cfg->supportFirearm >= 0)  ? cfg->supportFirearm  : -1;
+            uint32_t h = 2166136261u;
+            int vals[10] = { pm, ps, sm, ss, gl, u1, u2, sg1, sep, sf };
+            for (int k = 0; k < 10; ++k) {
+                h ^= (uint32_t)(vals[k] + 100);
+                h *= 16777619u;
+            }
+            if (h == 0) h = 1;
+
+            CoopSyncedTrooper* cs = find_coop_synced(id, true);
+            if (!cs) continue;
+            if (!cs->guestCfgSent || cs->lastHostSendHash != h) {
+                cs->guestCfgSent = true;
+                cs->lastHostSendHash = h;
+                char msgC[64];
+                snprintf(msgC, sizeof(msgC), "\x01RC%u:%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", id, pm, ps, sm, ss, gl, u1, u2, sg1, sep, sf);
+                coop_queue_msg(msgC);
+            }
+        }
+    }
+}
+
+/* --- Hook: GameClient::Net_ProcessCommand (Swallow Invisible Co-op Sync Packets Before Chat) --- */
+
+static int hook_net_process_command_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
+    if (!g_optEnabled) return DK2ML_CALL_ORIGINAL;
+    int32_t cmd = (int32_t)DK2ML_Arg(regs, 1);
+    if (cmd == (int32_t)g_scmdChatMsg) {
+        void* gc = (void*)DK2ML_Arg(regs, 0);
+        if (gc && g_offGameClientNumChatMsgs >= 0) {
+            regs->scratch[0] = (uint64_t)(uintptr_t)gc;
+            regs->scratch[1] = (uint64_t)(uint32_t)(*(const int32_t*)((const uint8_t*)gc + g_offGameClientNumChatMsgs));
+        }
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_net_process_command_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    void* gc = (void*)(uintptr_t)regs->scratch[0];
+    if (!gc || !g_optEnabled || g_szChatMsg == 0) return;
+
+    int32_t prevNum = (int32_t)regs->scratch[1];
+    int32_t* pNum = (int32_t*)((uint8_t*)gc + g_offGameClientNumChatMsgs);
+    int32_t curNum = *pNum;
+    if (curNum <= 0 || curNum > 32) return;
+    if (curNum < prevNum) return;
+
+    uint8_t* msgs = (uint8_t*)gc + g_offGameClientChatMsgs;
+    uint8_t* lastMsg = msgs + (size_t)(curNum - 1) * g_szChatMsg;
+    const char* txt = (const char*)(lastMsg + g_offChatMsgTxt);
+    if (txt[0] == '\x01' && txt[1] == 'R') {
+        char copy[64];
+        strncpy(copy, txt, 63);
+        copy[63] = '\0';
+        memset(lastMsg, 0, g_szChatMsg);
+        *pNum = curNum - 1;
+        coop_handle_sync_msg(copy);
+    }
+}
+
+/* --- Hook: Human_Client::OnNewStateReceived (Keep Client Inventory Quantities Synced) --- */
+
+static int hook_human_client_on_new_state_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = g_optEnabled ? DK2ML_Arg(regs, 0) : 0;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_human_client_on_new_state_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    void* hc = (void*)(uintptr_t)regs->scratch[0];
+    if (!hc || !g_optEnabled || g_szEqpClient == 0) return;
+
+    uint32_t eid = *(const uint32_t*)((const uint8_t*)hc + g_offEntityId);
+    if (eid == 0) return;
+
+    void* gameServer = g_ppGameServer ? *g_ppGameServer : NULL;
+    if (gameServer) {
+        void* hs = pool_lookup(gameServer, eid, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
+        if (!hs) return;
+        if (*(const int32_t*)((const uint8_t*)hs + g_offHumanServerType) != (int32_t)g_humanTypeGoodGuy) return;
+        ensure_human_firearms_tracked(hs);
+        void** eqpSlots = (void**)((uint8_t*)hs + g_offHumanServerInventory + g_offInvEquipment);
+        if (eqpSlots[g_slotPrimary]) {
+            FirearmAmmoState* st = find_firearm_state(eqpSlots[g_slotPrimary]);
+            if (st && st->hasGl) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)st->firearm + g_offEqpQuantity);
+                sync_human_client_slot_quantity(eid, (int32_t)g_slotPrimary, rq);
+            }
+        }
+        for (int g = 0; g < 3; ++g) {
+            int32_t slot = (int32_t)gear_slot_enum(g);
+            if (!eqpSlots[slot]) continue;
+            GearSlotState* gs = find_gear_state(eqpSlots[slot]);
+            if (gs) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
+                sync_human_client_slot_quantity(eid, slot, rq);
+            }
+        }
+    } else {
+        CoopSyncedTrooper* cs = find_coop_synced(eid, false);
+        if (cs && cs->valid) {
+            coop_guest_apply_synced_to_client_inventory(eid, cs);
+        }
+    }
+}
+
+/* --- Hook: GameServer::OnDeployFinished (Ensure All Consumables & Reserves Survive Deploy) --- */
+
+static void hook_server_on_deploy_finished_post(DK2ML_Regs* regs, void* user) {
+    (void)regs;
+    (void)user;
+    if (!g_optEnabled || !g_ppGameServer || !*g_ppGameServer) return;
+    void* gameServer = *g_ppGameServer;
+    void** pool = (void**)((uint8_t*)gameServer + g_offEntityPool);
+    void* hType = g_ppHumanServerType ? *g_ppHumanServerType : NULL;
+    if (!hType) return;
+
+    for (uint32_t id = 1; id < ENTITY_POOL_CAP; ++id) {
+        void* ent = pool[id];
+        if (!ent) continue;
+        if (entity_get_type(ent) != hType) continue;
+        if (*(const int32_t*)((const uint8_t*)ent + g_offHumanServerType) != (int32_t)g_humanTypeGoodGuy) continue;
+        ensure_human_firearms_tracked(ent);
+        const char* name = get_trooper_name_from_entity_id(id);
+        for (int i = 0; i < g_firearmCount; ++i) {
+            if (g_firearms[i].ownerId == id && !g_firearms[i].hasBeenUsed) {
+                apply_initial_reserve_to_state(&g_firearms[i], name);
+            }
+        }
+        for (int i = 0; i < g_gearItemCount; ++i) {
+            if (g_gearItems[i].ownerId == id && !g_gearItems[i].hasBeenUsed) {
+                apply_initial_gear_count(&g_gearItems[i], name);
+            }
+        }
+        refresh_human_server_mobility_and_concealment(ent);
+    }
+}
+
+/* --- Loadout Preset Integration (era's UI Enhancements & Gear Management Overhaul) --- */
+
+static void format_cfg_csv(const TrooperReserveConfig* cfg, wchar_t* out, size_t cap) {
+    if (!cfg) {
+        _snwprintf(out, cap - 1, L"-1,-1,-1,-1,-1,-1,-1,-1,-1");
+    } else {
+        _snwprintf(out, cap - 1, L"%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                   cfg->primaryMags, cfg->primaryShells,
+                   cfg->secondaryMags, cfg->secondaryShells,
+                   cfg->primaryGl, cfg->utility1, cfg->utility2, cfg->support1, cfg->supportFirearm);
+    }
+    out[cap - 1] = L'\0';
+}
+
+static bool parse_cfg_csv(const wchar_t* s, int outVals[9]) {
+    if (!s || !s[0]) return false;
+    int v[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int n = swscanf(s, L"%d,%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
+    if (n < 4) return false;
+    for (int i = 0; i < 9; ++i) outVals[i] = v[i];
+    return true;
+}
+
+static void apply_vals_to_trooper(const char* trooperName, const int vals[9]) {
+    if (!trooperName || !trooperName[0]) return;
+    TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, true);
+    if (!cfg) return;
+    cfg->primaryMags     = (vals[0] >= 0) ? clamp_int(vals[0], 0, MAX_PRIMARY_MAGS)   : -1;
+    cfg->primaryShells   = (vals[1] >= 0) ? clamp_int(vals[1], 0, MAX_RESERVE_SHELLS) : -1;
+    cfg->secondaryMags   = (vals[2] >= 0) ? clamp_int(vals[2], 0, MAX_SECONDARY_MAGS) : -1;
+    cfg->secondaryShells = (vals[3] >= 0) ? clamp_int(vals[3], 0, MAX_RESERVE_SHELLS) : -1;
+    cfg->primaryGl       = (vals[4] >= 0) ? clamp_int(vals[4], 0, MAX_GL_ROUNDS)      : -1;
+    cfg->utility1        = (vals[5] >= 0) ? clamp_int(vals[5], 0, MAX_HANDHELDS)      : -1;
+    cfg->utility2        = (vals[6] >= 0) ? clamp_int(vals[6], 0, MAX_HANDHELDS)      : -1;
+    cfg->support1        = (vals[7] >= 0) ? clamp_int(vals[7], 0, MAX_STANDALONE_GL)  : -1;
+    cfg->supportFirearm  = (vals[8] >= 0) ? clamp_int(vals[8], 0, MAX_RESERVE_SHELLS) : -1;
+    save_trooper_cfg(cfg);
+    refresh_unused_firearms_for_trooper(trooperName);
+}
+
+static void push_preset_undo(const char* trooperName) {
+    if (!trooperName || !trooperName[0]) return;
+    load_trooper_cfg_from_ini(trooperName);
+    TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, false);
+    PresetUndoEntry* slot = NULL;
+    for (int i = 0; i < g_presetUndoCount; ++i) {
+        if (_stricmp(g_presetUndo[i].name, trooperName) == 0) { slot = &g_presetUndo[i]; break; }
+    }
+    if (!slot) {
+        if (g_presetUndoCount < MAX_PRESET_UNDO) slot = &g_presetUndo[g_presetUndoCount++];
+        else slot = &g_presetUndo[0];
+        memset(slot, 0, sizeof(*slot));
+        strncpy(slot->name, trooperName, 47);
+    }
+    slot->valid = true;
+    slot->primaryMags     = cfg ? cfg->primaryMags     : -1;
+    slot->primaryShells   = cfg ? cfg->primaryShells   : -1;
+    slot->secondaryMags   = cfg ? cfg->secondaryMags   : -1;
+    slot->secondaryShells = cfg ? cfg->secondaryShells : -1;
+    slot->primaryGl       = cfg ? cfg->primaryGl       : -1;
+    slot->utility1        = cfg ? cfg->utility1        : -1;
+    slot->utility2        = cfg ? cfg->utility2        : -1;
+    slot->support1        = cfg ? cfg->support1        : -1;
+    slot->supportFirearm  = cfg ? cfg->supportFirearm  : -1;
+}
+
+static bool pop_preset_undo(const char* trooperName) {
+    if (!trooperName || !trooperName[0]) return false;
+    for (int i = 0; i < g_presetUndoCount; ++i) {
+        if (g_presetUndo[i].valid && _stricmp(g_presetUndo[i].name, trooperName) == 0) {
+            int vals[9] = {
+                g_presetUndo[i].primaryMags, g_presetUndo[i].primaryShells,
+                g_presetUndo[i].secondaryMags, g_presetUndo[i].secondaryShells,
+                g_presetUndo[i].primaryGl, g_presetUndo[i].utility1,
+                g_presetUndo[i].utility2, g_presetUndo[i].support1,
+                g_presetUndo[i].supportFirearm
+            };
+            g_presetUndo[i].valid = false;
+            apply_vals_to_trooper(trooperName, vals);
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint64_t fnv1a_str(uint64_t h, const char* s) {
+    if (!s) return h;
+    for (const unsigned char* p = (const unsigned char*)s; *p; ++p) {
+        h ^= (uint64_t)(*p);
+        h *= 1099511628211ull;
+    }
+    h ^= 0xFFull;
+    h *= 1099511628211ull;
+    return h;
+}
+
+static uint64_t hash_trooper_equipment(const void* rosterTrooper) {
+    if (!rosterTrooper || g_offTrooperInventory < 0 || g_szStaticStr48 == 0) return 0;
+    uint64_t h = 14695981039346656037ull;
+    const uint8_t* inv = (const uint8_t*)rosterTrooper + g_offTrooperInventory;
+    for (int s = 0; s < 27; ++s) {
+        const char* item = read_static_str48(inv + (size_t)s * g_szStaticStr48);
+        h = fnv1a_str(h, item);
+    }
+    return h;
+}
+
+static void* find_squad_for_trooper(const void* rosterTrooper) {
+    if (!rosterTrooper || !g_pRosterSquads || g_offListSquadPtr < 0 || g_offListSquadElements < 0 ||
+        g_offSquadRoster < 0 || g_offSquadNumRoster < 0 || g_szRosterTrooper == 0) return NULL;
+    const uint8_t* list = (const uint8_t*)g_pRosterSquads;
+    int32_t count = *(const int32_t*)(list + g_offListSquadElements);
+    void* const* squads = *(void* const* const*)(list + g_offListSquadPtr);
+    if (!squads || count <= 0 || count > 256) return NULL;
+    uintptr_t tAddr = (uintptr_t)rosterTrooper;
+    for (int32_t i = 0; i < count; ++i) {
+        uint8_t* sq = (uint8_t*)squads[i];
+        if (!sq) continue;
+        int32_t n = *(const int32_t*)(sq + g_offSquadNumRoster);
+        if (n <= 0 || n > 32) continue;
+        uintptr_t base = (uintptr_t)(sq + g_offSquadRoster);
+        uintptr_t end = base + (size_t)n * g_szRosterTrooper;
+        if (tAddr >= base && tAddr < end) return sq;
+    }
+    return NULL;
+}
+
+static bool same_section_family(const char* clsA, const char* clsB) {
+    if (!clsA || !clsB) return false;
+    if (_stricmp(clsA, clsB) == 0) return true;
+    /* Blue Vector FOG operators share one section family */
+    if (_strnicmp(clsA, "bv_operator_", 12) == 0 && _strnicmp(clsB, "bv_operator_", 12) == 0) return true;
+    return false;
+}
+
+static void refresh_squad_snapshot(void* tr) {
+    void* sq = find_squad_for_trooper(tr);
+    if (!sq) { g_squadSnap.squadPtr = NULL; g_squadSnap.count = 0; return; }
+    int32_t n = *(const int32_t*)((const uint8_t*)sq + g_offSquadNumRoster);
+    if (n < 0) n = 0;
+    if (n > 32) n = 32;
+    g_squadSnap.squadPtr = sq;
+    g_squadSnap.count = n;
+    const uint8_t* base = (const uint8_t*)sq + g_offSquadRoster;
+    for (int i = 0; i < n; ++i) {
+        const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+        const char* nm = get_trooper_name_from_roster(m);
+        const char* cl = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
+        strncpy(g_squadSnap.names[i], nm, 47); g_squadSnap.names[i][47] = '\0';
+        strncpy(g_squadSnap.classes[i], cl, 47); g_squadSnap.classes[i][47] = '\0';
+        g_squadSnap.hashes[i] = hash_trooper_equipment(m);
+    }
+}
+
+static void save_gmo_preset_sidecar(int scope, const wchar_t* fileName, void* activeTr) {
+    if (!g_iniPath[0] || !fileName || !fileName[0] || !activeTr) return;
+    wchar_t key[128];
+    size_t k = 0;
+    for (size_t i = 0; fileName[i] && k < 120; ++i) {
+        wchar_t ch = fileName[i];
+        key[k++] = (ch == L'=' || ch == L'[' || ch == L']' || ch == L' ') ? L'_' : ch;
+    }
+    key[k] = L'\0';
+
+    if (scope == 0) {
+        /* Trooper preset */
+        const char* name = get_trooper_name_from_roster(activeTr);
+        load_trooper_cfg_from_ini(name);
+        TrooperReserveConfig* cfg = find_or_create_trooper_cfg(name, false);
+        uint64_t h = hash_trooper_equipment(activeTr);
+        wchar_t csv[96], val[160];
+        format_cfg_csv(cfg, csv, 96);
+        _snwprintf(val, 159, L"%016llX|%ls", (unsigned long long)h, csv);
+        val[159] = L'\0';
+        WritePrivateProfileStringW(L"GmoPreset_Trooper", key, val, g_iniPath);
+        g_api->Log("Saved GMO Trooper preset RAC counts for '%ls' (trooper='%s')", fileName, name);
+    } else {
+        void* sq = find_squad_for_trooper(activeTr);
+        if (!sq) return;
+        int32_t n = *(const int32_t*)((const uint8_t*)sq + g_offSquadNumRoster);
+        if (n <= 0 || n > 32) return;
+        const uint8_t* base = (const uint8_t*)sq + g_offSquadRoster;
+        const char* activeCls = (g_offTrooperClassName >= 0) ? read_static_str48((const uint8_t*)activeTr + g_offTrooperClassName) : "";
+
+        uint64_t aggHash = 14695981039346656037ull;
+        wchar_t val[2048];
+        val[0] = L'\0';
+        int members = 0;
+        for (int i = 0; i < n; ++i) {
+            const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+            if (scope == 1) {
+                const char* cls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
+                if (!same_section_family(activeCls, cls)) continue;
+            }
+            uint64_t mh = hash_trooper_equipment(m);
+            aggHash ^= mh;
+            aggHash *= 1099511628211ull;
+            const char* nm = get_trooper_name_from_roster(m);
+            load_trooper_cfg_from_ini(nm);
+            TrooperReserveConfig* cfg = find_or_create_trooper_cfg(nm, false);
+            wchar_t csv[96];
+            format_cfg_csv(cfg, csv, 96);
+            if (members > 0) wcsncat(val, L";", 2047 - wcslen(val));
+            wcsncat(val, csv, 2047 - wcslen(val));
+            members++;
+        }
+        if (members > 0) {
+            wchar_t full[2100];
+            _snwprintf(full, 2099, L"%016llX|%d|%ls", (unsigned long long)aggHash, members, val);
+            full[2099] = L'\0';
+            WritePrivateProfileStringW(scope == 1 ? L"GmoPreset_Section" : L"GmoPreset_Unit", key, full, g_iniPath);
+            g_api->Log("Saved GMO %s preset RAC counts for '%ls' (%d members)", scope == 1 ? "Section" : "Unit", fileName, members);
+        }
+    }
+}
+
+static bool try_restore_gmo_preset_by_hash(int scope, uint64_t targetHash, void* sq, const char* activeCls, void* activeTr) {
+    if (!g_iniPath[0] || targetHash == 0) return false;
+    const wchar_t* sec = (scope == 0) ? L"GmoPreset_Trooper" : (scope == 1 ? L"GmoPreset_Section" : L"GmoPreset_Unit");
+    wchar_t keys[4096];
+    memset(keys, 0, sizeof(keys));
+    DWORD got = GetPrivateProfileStringW(sec, NULL, L"", keys, 4095, g_iniPath);
+    if (got == 0) return false;
+
+    wchar_t targetHex[20];
+    _snwprintf(targetHex, 19, L"%016llX", (unsigned long long)targetHash);
+    targetHex[19] = L'\0';
+
+    for (const wchar_t* k = keys; *k; k += wcslen(k) + 1) {
+        wchar_t val[2100];
+        memset(val, 0, sizeof(val));
+        if (GetPrivateProfileStringW(sec, k, L"", val, 2099, g_iniPath) == 0) continue;
+        if (_wcsnicmp(val, targetHex, 16) != 0 || val[16] != L'|') continue;
+
+        if (scope == 0) {
+            int parsed[9];
+            if (parse_cfg_csv(val + 17, parsed) && activeTr) {
+                const char* name = get_trooper_name_from_roster(activeTr);
+                push_preset_undo(name);
+                apply_vals_to_trooper(name, parsed);
+                g_api->Log("Restored GMO Trooper preset RAC counts '%ls' -> trooper='%s'", k, name);
+                return true;
+            }
+        } else if (sq) {
+            const wchar_t* p = val + 17;
+            int expectedMembers = (int)wcstol(p, NULL, 10);
+            const wchar_t* bar = wcschr(p, L'|');
+            if (!bar || expectedMembers <= 0) continue;
+            p = bar + 1;
+
+            int32_t n = *(const int32_t*)((const uint8_t*)sq + g_offSquadNumRoster);
+            if (n <= 0 || n > 32) return false;
+            const uint8_t* base = (const uint8_t*)sq + g_offSquadRoster;
+            int applied = 0;
+            for (int i = 0; i < n && p && *p; ++i) {
+                const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+                if (scope == 1) {
+                    const char* cls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
+                    if (!same_section_family(activeCls, cls)) continue;
+                }
+                int parsed[9];
+                if (parse_cfg_csv(p, parsed)) {
+                    const char* nm = get_trooper_name_from_roster(m);
+                    apply_vals_to_trooper(nm, parsed);
+                    applied++;
+                }
+                const wchar_t* semi = wcschr(p, L';');
+                p = semi ? (semi + 1) : NULL;
+            }
+            if (applied > 0) {
+                g_api->Log("Restored GMO %s preset RAC counts '%ls' (%d members)", scope == 1 ? "Section" : "Unit", k, applied);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void poll_gmo_preset_saves(void* activeTr) {
+    if (!g_gmoPresetRoot[0] || !activeTr) return;
+    DWORD nowTick = GetTickCount();
+    if (g_gmoWatchInit && (nowTick - g_gmoLastPollTick) < 300u) return;
+    g_gmoLastPollTick = nowTick;
+
+    static const wchar_t* kSubDirs[3] = { L"trooper", L"section", L"unit" };
+    for (int sc = 0; sc < 3; ++sc) {
+        wchar_t pattern[4200];
+        _snwprintf(pattern, 4199, L"%ls\\%ls\\*.ini", g_gmoPresetRoot, kSubDirs[sc]);
+        pattern[4199] = L'\0';
+        WIN32_FIND_DATAW fd;
+        HANDLE hFind = FindFirstFileW(pattern, &fd);
+        if (hFind == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            uint64_t wt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fd.ftLastWriteTime.dwLowDateTime;
+            int found = -1;
+            for (int i = 0; i < g_gmoWatchCount; ++i) {
+                if (g_gmoWatch[i].scope == sc && _wcsicmp(g_gmoWatch[i].fileName, fd.cFileName) == 0) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0) {
+                if (g_gmoWatchCount < MAX_GMO_PRESETS) {
+                    GmoPresetWatchEntry* e = &g_gmoWatch[g_gmoWatchCount++];
+                    e->scope = sc;
+                    wcsncpy(e->fileName, fd.cFileName, 127);
+                    e->fileName[127] = L'\0';
+                    e->writeTime = wt;
+                }
+                if (g_gmoWatchInit) {
+                    save_gmo_preset_sidecar(sc, fd.cFileName, activeTr);
+                }
+            } else if (g_gmoWatch[found].writeTime != wt) {
+                g_gmoWatch[found].writeTime = wt;
+                if (g_gmoWatchInit) {
+                    save_gmo_preset_sidecar(sc, fd.cFileName, activeTr);
+                }
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+    g_gmoWatchInit = true;
+}
+
+/* --- Hook: Roster::Save (Detect GMO Trooper/Section/Unit Preset Apply) --- */
+
+static void hook_roster_save_post(DK2ML_Regs* regs, void* user) {
+    (void)regs;
+    (void)user;
+    if (!g_optEnabled) return;
+    void* activeTr = get_active_customize_trooper();
+    if (!activeTr) return;
+    void* sq = find_squad_for_trooper(activeTr);
+    if (!sq || sq != g_squadSnap.squadPtr) {
+        refresh_squad_snapshot(activeTr);
+        return;
+    }
+
+    int32_t n = *(const int32_t*)((const uint8_t*)sq + g_offSquadNumRoster);
+    if (n <= 0 || n > 32 || n != g_squadSnap.count) {
+        refresh_squad_snapshot(activeTr);
+        return;
+    }
+
+    const uint8_t* base = (const uint8_t*)sq + g_offSquadRoster;
+    const char* activeCls = (g_offTrooperClassName >= 0) ? read_static_str48((const uint8_t*)activeTr + g_offTrooperClassName) : "";
+    int changedTotal = 0;
+    int changedOtherSec = 0;
+    for (int i = 0; i < n; ++i) {
+        const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+        uint64_t h = hash_trooper_equipment(m);
+        if (h != g_squadSnap.hashes[i]) {
+            changedTotal++;
+            const char* cls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
+            if (!same_section_family(activeCls, cls)) changedOtherSec++;
+        }
+    }
+
+    if (changedTotal > 0) {
+        bool restored = false;
+        if (changedOtherSec > 0) {
+            uint64_t unitHash = 14695981039346656037ull;
+            for (int i = 0; i < n; ++i) {
+                unitHash ^= hash_trooper_equipment(base + (size_t)i * g_szRosterTrooper);
+                unitHash *= 1099511628211ull;
+            }
+            restored = try_restore_gmo_preset_by_hash(2, unitHash, sq, activeCls, activeTr);
+        }
+        if (!restored && changedTotal > 1) {
+            uint64_t secHash = 14695981039346656037ull;
+            for (int i = 0; i < n; ++i) {
+                const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+                const char* cls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
+                if (!same_section_family(activeCls, cls)) continue;
+                secHash ^= hash_trooper_equipment(m);
+                secHash *= 1099511628211ull;
+            }
+            restored = try_restore_gmo_preset_by_hash(1, secHash, sq, activeCls, activeTr);
+        }
+        if (!restored) {
+            uint64_t trHash = hash_trooper_equipment(activeTr);
+            restored = try_restore_gmo_preset_by_hash(0, trHash, sq, activeCls, activeTr);
+        }
+        if (restored) {
+            refresh_loadout_value_texts(activeTr);
+            g_pendingStatsRefresh = true;
+        }
+        refresh_squad_snapshot(activeTr);
+    }
+}
+
+/* --- Hook: GUI::sAction::Execute (era's UI Enhancements Loadout Preset Save/Load/Erase/Undo) --- */
+
+static int hook_gui_action_execute_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = g_optEnabled ? DK2ML_Arg(regs, 0) : 0;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_gui_action_execute_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    const uint8_t* act = (const uint8_t*)(uintptr_t)regs->scratch[0];
+    if (!act || !g_optEnabled || !g_iniPath[0]) return;
+
+    int32_t actType = *(const int32_t*)(act + g_offGuiActionType);
+    const char* targetName = *(const char* const*)(act + g_offGuiActionTargetName);
+    void* owner = *(void* const*)(act + g_offGuiActionOwner);
+    if (!targetName || !targetName[0]) return;
+
+    if (actType == (int32_t)g_guiActPlaySound) {
+        if (strcmp(targetName, "gui_customize_equip") == 0) {
+            g_lastEquipSoundOwner = owner;
+            g_lastEquipSoundTick = GetTickCount();
+        }
+        return;
+    }
+
+    if (actType != (int32_t)g_guiActCallback) return;
+    if (strncmp(targetName, "#dk2ml_lo_", 10) != 0) return;
+
+    void* tr = get_active_customize_trooper();
+    if (!tr) return;
+    const char* name = get_trooper_name_from_roster(tr);
+    if (!name[0]) return;
+    const char* unit = (g_offTrooperUnit >= 0) ? read_static_str48((const uint8_t*)tr + g_offTrooperUnit) : "";
+    if (!unit[0]) unit = "default";
+
+    const char* suf = targetName + 10;
+
+    if (strcmp(suf, "undo") == 0) {
+        if (pop_preset_undo(name)) {
+            refresh_loadout_value_texts(tr);
+            g_pendingStatsRefresh = true;
+        }
+        return;
+    }
+
+    if (strcmp(suf, "my_default") == 0) {
+        if (owner == g_lastEquipSoundOwner && (GetTickCount() - g_lastEquipSoundTick) < 120u) {
+            push_preset_undo(name);
+            int defVals[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+            apply_vals_to_trooper(name, defVals);
+            refresh_loadout_value_texts(tr);
+            g_pendingStatsRefresh = true;
+            g_api->Log("Era preset default clicked -> reset RAC counts for '%s'", name);
+        }
+        return;
+    }
+
+    bool isTeam = false;
+    int slotNum = 0;
+    const char* tail = NULL;
+    if (strncmp(suf, "my_", 3) == 0 && suf[3] >= '1' && suf[3] <= '5') {
+        isTeam = false;
+        slotNum = suf[3] - '0';
+        tail = suf + 4;
+    } else if (strncmp(suf, "team_", 5) == 0 && suf[5] >= '1' && suf[5] <= '5') {
+        isTeam = true;
+        slotNum = suf[5] - '0';
+        tail = suf + 6;
+    } else {
+        return;
+    }
+
+    const wchar_t* sec = isTeam ? L"EraPreset_Team" : L"EraPreset_My";
+    wchar_t baseKey[64], fullKey[80];
+    sanitize_ini_key(isTeam ? unit : name, baseKey, 64);
+    _snwprintf(fullKey, 79, L"%ls_%d", baseKey, slotNum);
+    fullKey[79] = L'\0';
+
+    if (strcmp(tail, "_save") == 0) {
+        load_trooper_cfg_from_ini(name);
+        TrooperReserveConfig* cfg = find_or_create_trooper_cfg(name, false);
+        wchar_t csv[96];
+        format_cfg_csv(cfg, csv, 96);
+        WritePrivateProfileStringW(sec, fullKey, csv, g_iniPath);
+        g_api->Log("Saved Era %s preset #%d RAC counts for '%s' (%ls)", isTeam ? "Team" : "My", slotNum, name, csv);
+    } else if (strcmp(tail, "_erase") == 0) {
+        WritePrivateProfileStringW(sec, fullKey, NULL, g_iniPath);
+        g_api->Log("Erased Era %s preset #%d RAC counts", isTeam ? "Team" : "My", slotNum);
+    } else if (tail[0] == '\0') {
+        /* Genuine click (not hover/hoverEnd): verified by gui_customize_equip sound right before Callback */
+        if (owner == g_lastEquipSoundOwner && (GetTickCount() - g_lastEquipSoundTick) < 120u) {
+            wchar_t buf[96] = {0};
+            if (GetPrivateProfileStringW(sec, fullKey, L"", buf, 95, g_iniPath) > 0) {
+                int parsed[9];
+                if (parse_cfg_csv(buf, parsed)) {
+                    push_preset_undo(name);
+                    apply_vals_to_trooper(name, parsed);
+                    refresh_loadout_value_texts(tr);
+                    g_pendingStatsRefresh = true;
+                    g_api->Log("Loaded Era %s preset #%d RAC counts for '%s' (%ls)", isTeam ? "Team" : "My", slotNum, name, buf);
+                }
+            }
+        }
+    }
+}
+
 /* --- Frame Event: Keep Native Loadout Widgets Positioned & Synced --- */
 
 static void on_frame(const DK2ML_Event* ev, void* user) {
     (void)ev;
     (void)user;
     ensure_gui_widgets_bound();
+    coop_tick_sync();
     if (!g_guiAttached) return;
 
     void* tr = g_optEnabled ? get_active_customize_trooper() : NULL;
@@ -2766,9 +4380,15 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
         if (g_uiUp1Root) g_api->GuiShow(g_uiUp1Root, 0);
         if (g_uiUp2Root) g_api->GuiShow(g_uiUp2Root, 0);
         if (g_uiSg1Root) g_api->GuiShow(g_uiSg1Root, 0);
+        if (g_uiSg2Root) g_api->GuiShow(g_uiSg2Root, 0);
+        if (g_uiSg3Root) g_api->GuiShow(g_uiSg3Root, 0);
         return;
     }
 
+    if (g_squadSnap.squadPtr == NULL || find_squad_for_trooper(tr) != g_squadSnap.squadPtr) {
+        refresh_squad_snapshot(tr);
+    }
+    poll_gmo_preset_saves(tr);
     update_customize_weapon_cache(tr);
 
     if (g_pendingStatsRefresh) {
@@ -2782,16 +4402,12 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
 
     void* priWeapon = g_api->GuiFind(custScreen, "PrimaryWeapon");
     void* secWeapon = g_api->GuiFind(custScreen, "SecondaryWeapon");
-    void* priAmmo   = g_api->GuiFind(custScreen, "PrimaryWeaponAmmo");
-    void* secAmmo   = g_api->GuiFind(custScreen, "SecondaryWeaponAmmo");
 
-    bool showPri = priWeapon && is_gui_item_visible(priWeapon) &&
-                   (!priAmmo || is_gui_item_visible(priAmmo)) &&
-                   g_custCache.primaryValid;
+    /* Works cleanly in both vanilla DK2 (all other mods disabled) and UI overhauls,
+     * even on weapons with no alternate ammo types where PrimaryWeaponAmmo is hidden. */
+    bool showPri = priWeapon && is_gui_item_visible(priWeapon) && g_custCache.primaryValid;
     bool showGl  = showPri && g_custCache.primaryHasGl;
-    bool showSec = secWeapon && is_gui_item_visible(secWeapon) &&
-                   (!secAmmo || is_gui_item_visible(secAmmo)) &&
-                   g_custCache.secondaryValid;
+    bool showSec = secWeapon && is_gui_item_visible(secWeapon) && g_custCache.secondaryValid;
 
     if (showPri && g_uiPriRoot) {
         position_widget_in_weapon_card(g_uiPriRoot, priWeapon, false, &g_loggedGuiAttachPri, "Primary");
@@ -2820,12 +4436,27 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     for (int g = 0; g < 3; ++g) {
         if (!gearRoots[g]) continue;
         void* card = g_api->GuiFind(custScreen, kGearCardNames[g]);
-        bool showGear = card && is_gui_item_visible(card) && (g_custCache.gear[g].kind != GEAR_NONE);
+        bool hasItem = (g == 2 && g_custCache.supGun[0].valid) || (g_custCache.gear[g].kind != GEAR_NONE);
+        bool showGear = card && is_gui_item_visible(card) && hasItem;
         if (showGear) {
             position_gear_widget_in_card(gearRoots[g], card, g);
             g_api->GuiShow(gearRoots[g], 1);
         } else {
             g_api->GuiShow(gearRoots[g], 0);
+        }
+    }
+
+    static const char* kSupExtraNames[2] = { "SupportGear2", "SupportGear3" };
+    void* supExtraRoots[2] = { g_uiSg2Root, g_uiSg3Root };
+    for (int s = 0; s < 2; ++s) {
+        if (!supExtraRoots[s]) continue;
+        void* card = g_api->GuiFind(custScreen, kSupExtraNames[s]);
+        bool showSup = card && is_gui_item_visible(card) && g_custCache.supGun[s + 1].valid;
+        if (showSup) {
+            position_gear_widget_in_card(supExtraRoots[s], card, s + 3);
+            g_api->GuiShow(supExtraRoots[s], 1);
+        } else {
+            g_api->GuiShow(supExtraRoots[s], 0);
         }
     }
 
@@ -2919,6 +4550,7 @@ static bool resolve_all_bindings(void) {
     g_ppHumanServerType = (void**)tmp;
     if (!req_sym("Human_Client::Type", &tmp)) return false;
     g_ppHumanClientType = (void**)tmp;
+    g_pRosterSquads = g_api->ResolveSymbol("Roster::m_squads");
 
     /* Functions (exact PDB-verified signatures) */
     if (!req_sym("Firearm::CancelReload", &tmp)) return false;
@@ -2929,6 +4561,10 @@ static bool resolve_all_bindings(void) {
     g_fnObjLibGetEqpByHash = (FnObjLibGetEqpByHash)tmp;
     if (!req_sym("?GetEquipment@ObjectLibrary@@QEBAPEBVEquipment_Template@@PEBD@Z", &tmp)) return false;
     g_fnObjLibGetEqpByName = (FnObjLibGetEqpByName)tmp;
+    if (!req_sym("?Net_SendChatMessage@GameClient@@AEAAXPEBD@Z", &tmp)) return false;
+    g_fnNetSendChatMessage = (FnNetSendChatMessage)tmp;
+    if (!req_sym("Human_Client::Net_CanLocalClientControl", &tmp)) return false;
+    g_fnCanLocalClientControl = (FnCanLocalClientControl)tmp;
     if (!req_sym("?Customize_OnEvent@GameGUI@@AEAA_NIPEBUsEventParams@GUI@@@Z", &tmp)) return false;
     g_fnCustomizeOnEventCall = (FnCustomizeOnEvent)tmp;
     if (!req_sym("?Customize_OnTrooperSelected@GameGUI@@AEAAXPEBUTrooper@Roster@@@Z", &tmp)) return false;
@@ -2942,7 +4578,6 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("Firearm::Update", &g_fnFirearmUpdate)) return false;
     if (!req_sym("Firearm::IsMagazineFull", &g_fnFirearmIsMagazineFull)) return false;
     if (!req_sym("Inventory_Server::GetMobilityModifiers", &g_fnInvGetMobilityModifiers)) return false;
-    g_fnInvGetMobilityModifiersCall = (FnInvGetMobilityModifiers)g_fnInvGetMobilityModifiers;
     if (!req_sym("Human_Server::UpdateConcealmentFactor", &g_fnHumanUpdateConcealment)) return false;
     g_fnHumanUpdateConcealmentCall = (FnHumanUpdateConcealment)g_fnHumanUpdateConcealment;
     if (!req_sym("EquipmentHelpers::GetTotalMobilityPercent", &g_fnEqpGetTotalMobilityPct)) return false;
@@ -2952,19 +4587,27 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("GameGUI::OpenWaypointMenu", &g_fnOpenWaypointMenu)) return false;
     if (!req_sym("GameGUI::Deploy_UpdateTooltip", &g_fnDeployUpdateTooltip)) return false;
     if (!req_sym("GameGUI::UpdateEntityTooltip", &g_fnUpdateEntityTooltip)) return false;
+    if (!req_sym("?OnNewStateReceived@Human_Client@@AEAAXAEBUsHumanState@@@Z", &g_fnHumanClientOnNewState)) return false;
+    if (!req_sym("GameServer::OnDeployFinished", &g_fnServerOnDeployFinished)) return false;
+    if (!req_sym("?Net_ProcessCommand@GameClient@@AEAAXW4eServerCommand@@IAEBVBitPacker@@D@Z", &g_fnNetProcessCommand)) return false;
+    if (!req_sym("?Execute@sAction@GUI@@QEAAXXZ", &g_fnGuiActionExecute)) return false;
+    if (!req_sym("Roster::Save", &g_fnRosterSave)) return false;
 
     /* Sizes */
     if (!req_size("StaticString<48>", &g_szStaticStr48)) return false;
     if (!req_size("ModifiableParamsList::sValue", &g_szModVal)) return false;
     if (!req_size("GUI::Item::sItemEventProperties", &g_szItemEventProps)) return false;
     if (!req_size("GUI::sEventParams", &g_szEventParams)) return false;
+    if (!req_size("Equipment_Client", &g_szEqpClient)) return false;
+    if (!req_size("GameClient::MultiplayerChatMsg", &g_szChatMsg)) return false;
+    if (!req_size("sClient", &g_szServerClient)) return false;
+    if (!req_size("Roster::Trooper", &g_szRosterTrooper)) return false;
 
     /* Field offsets */
     if (!req_field("GameCommon", "m_entityPool", &g_offEntityPool)) return false;
     if (!req_field("Entity_Common", "m_id", &g_offEntityId)) return false;
 
     if (!req_field("Human_Server", "m_humanType", &g_offHumanServerType)) return false;
-    if (!req_field("Human_Server", "m_mobilityModifers", &g_offHumanServerMobility)) return false;
     if (!req_field("sMobilityModifiers", "moveSpeedModifierPercent", &g_offMobModMove)) return false;
     if (!req_field("sMobilityModifiers", "turnSpeedModifierPercent", &g_offMobModTurn)) return false;
     if (!req_field("Human_Server", "m_inventory", &g_offHumanServerInventory)) return false;
@@ -2973,6 +4616,32 @@ static bool resolve_all_bindings(void) {
     if (!req_field("HumanSpecs", "concealmentFactor", &g_offHumanSpecsConcealment)) return false;
 
     if (!req_field("Human_Client", "m_humanId", &g_offHumanClientHumanId)) return false;
+    if (!req_field("Human_Client", "m_inventory", &g_offHumanClientInventory)) return false;
+    if (!req_field("Human_Client", "m_equippedInventorySlot", &g_offHumanClientEqpSlot)) return false;
+    if (!req_field("Equipment_Client", "pItem", &g_offEqpClientItem)) return false;
+    if (!req_field("Equipment_Client", "quantity", &g_offEqpClientQty)) return false;
+
+    if (!req_field("GameClient", "m_state", &g_offGameClientState)) return false;
+    if (!req_field("GameClient", "m_server", &g_offGameClientServer)) return false;
+    if (!req_field("GameClient", "m_chatMsgs", &g_offGameClientChatMsgs)) return false;
+    if (!req_field("GameClient", "m_numChatMsgs", &g_offGameClientNumChatMsgs)) return false;
+    if (!req_field("GameClient::Server", "state", &g_offGcServerState)) return false;
+    if (!req_field("GameClient::Server", "clientIndex", &g_offGcServerClientIndex)) return false;
+    if (!req_field("GameClient::MultiplayerChatMsg", "txt", &g_offChatMsgTxt)) return false;
+    if (!req_field("GameServer", "m_clients", &g_offGameServerClients)) return false;
+    if (!req_field("sClient", "state", &g_offServerClientState)) return false;
+
+    if (!req_field("GUI::sAction", "owner", &g_offGuiActionOwner)) return false;
+    if (!req_field("GUI::sAction", "action", &g_offGuiActionType)) return false;
+    if (!req_field("GUI::sAction", "targetName", &g_offGuiActionTargetName)) return false;
+
+    if (!req_field("List<Roster::Squad *>", "m_list", &g_offListSquadPtr)) return false;
+    if (!req_field("List<Roster::Squad *>", "m_elements", &g_offListSquadElements)) return false;
+    if (!req_field("Roster::Squad", "unit", &g_offSquadUnit)) return false;
+    if (!req_field("Roster::Squad", "numInRoster", &g_offSquadNumRoster)) return false;
+    if (!req_field("Roster::Squad", "roster", &g_offSquadRoster)) return false;
+    if (!req_field("Roster::Trooper", "unit", &g_offTrooperUnit)) return false;
+    if (!req_field("Roster::Trooper", "className", &g_offTrooperClassName)) return false;
     if (!req_field("sHumanId", "name", &g_offHumanIdName)) return false;
     if (!req_field("StaticString<48>", "m_szString", &g_offStaticStr48Buf)) return false;
     if (!req_field("StaticString<48>", "m_hash", &g_offStaticStr48Hash)) return false;
@@ -3055,6 +4724,8 @@ static bool resolve_all_bindings(void) {
     if (!req_enum("Inventory::eType", "UTILITY_POUCH1", &g_slotUtility1)) return false;
     if (!req_enum("Inventory::eType", "UTILITY_POUCH2", &g_slotUtility2)) return false;
     if (!req_enum("Inventory::eType", "SUPPORT_GEAR1", &g_slotSupport1)) return false;
+    if (!req_enum("Inventory::eType", "SUPPORT_GEAR2", &g_slotSupport2)) return false;
+    if (!req_enum("Inventory::eType", "SUPPORT_GEAR3", &g_slotSupport3)) return false;
     if (!req_enum("eEquipmentState", "FIREARM_STATE_RELOADING", &g_stateReloading)) return false;
     if (!req_enum("GUI::Item::eItemEventType", "EVENT_CLICK", &g_guiEventClick)) return false;
     if (!req_enum("GUI::Events::eEventType", "GUI_GAME_CUSTOMIZE_HOVER_LIST_ITEM_END", &g_guiEvHoverListEnd)) return false;
@@ -3062,6 +4733,11 @@ static bool resolve_all_bindings(void) {
     if (!req_enum("eActionType", "ACTION_ROCKET_LAUNCHER", &g_actionRocketLauncher)) return false;
     if (!req_enum("eActionType", "ACTION_THROW_GRENADE", &g_actionThrowGrenade)) return false;
     if (!req_enum("eActionType", "ACTION_PLANT_EXPLOSIVES", &g_actionPlantExplosives)) return false;
+    if (!req_enum("eServerCommand", "SCMD_CHAT_MSG", &g_scmdChatMsg)) return false;
+    if (!req_enum("GameClient::Server::eServerState", "STATE_CONNECTED", &g_gcServerConnected)) return false;
+    if (!req_enum("sClient::eClientState", "STATE_CONNECTED", &g_srvClientConnected)) return false;
+    if (!req_enum("GUI::eAction", "ACTION_PLAY_SOUND", &g_guiActPlaySound)) return false;
+    if (!req_enum("GUI::eAction", "ACTION_CALLBACK", &g_guiActCallback)) return false;
 
     return true;
 }
@@ -3179,28 +4855,36 @@ static bool register_options(void) {
         },
         {
             .structSize = sizeof(DK2ML_Option),
-            .type = DK2ML_OPTION_FLOAT,
-            .label = "Mobility per Primary Mag",
-            .tooltip = "Move speed % penalty per extra Primary magazine above baseline (and bonus per mag below baseline). 0.00% disables.",
-            .value = &g_optMobPerPriMag,
-            .min = 0.0f,
-            .max = 5.0f,
-            .format = "%.2f%%",
+            .type = DK2ML_OPTION_BOOL,
+            .label = "Enable Mobility Impact (Penalties & Bonuses)",
+            .tooltip = "OFF (default): mod does not modify Mobility (vanilla only). ON: applies the mod's per-item mobility penalties and bonuses.",
+            .value = &g_optMobImpact,
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_MOB_PRI_MAG, "Reset Mobility per Primary Mag to 1.00%."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Mobility per Secondary Mag",
-            .tooltip = "Move speed % penalty per extra Secondary magazine above baseline (and bonus below baseline). 0.00% disables.",
-            .value = &g_optMobPerSecMag,
+            .label = "Mobility per Primary Round",
+            .tooltip = "Move speed % penalty/bonus based on total reserve Primary rounds (e.g. 6x30rd = 3x60rd). Specifically, you can modify per 30 reserve rounds impact relative to the 150-round baseline. 0.00% disables.",
+            .value = &g_optMobPerPriMag,
             .min = 0.0f,
-            .max = 3.0f,
+            .max = 15.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_MOB_SEC_MAG, "Reset Mobility per Secondary Mag to 0.50%."),
+        RAC_RESET_BTN(RESET_MOB_PRI_MAG, "Reset Mobility per Primary Round to 1.00% (per 30 rounds)."),
+        {
+            .structSize = sizeof(DK2ML_Option),
+            .type = DK2ML_OPTION_FLOAT,
+            .label = "Mobility per Secondary Round",
+            .tooltip = "Move speed % penalty/bonus based on total reserve Secondary rounds (e.g. 6x15rd = 3x30rd). Specifically, you can modify per 15 reserve rounds impact relative to the 45-round baseline. 0.00% disables.",
+            .value = &g_optMobPerSecMag,
+            .min = 0.0f,
+            .max = 10.0f,
+            .format = "%.2f%%",
+            .onChange = on_option_changed,
+        },
+        RAC_RESET_BTN(RESET_MOB_SEC_MAG, "Reset Mobility per Secondary Round to 0.50% (per 15 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
@@ -3208,7 +4892,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra shell-by-shell round above baseline (and bonus below baseline). 0.00% disables.",
             .value = &g_optMobPerShell,
             .min = 0.0f,
-            .max = 2.0f,
+            .max = 8.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3220,7 +4904,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra underbarrel grenade launcher round above weapon default (and bonus below). 0.00% disables.",
             .value = &g_optMobPerGl,
             .min = 0.0f,
-            .max = 5.0f,
+            .max = 15.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3232,7 +4916,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra explosive charge (breaching/slap/C4) above item default (and bonus below). 0.00% disables.",
             .value = &g_optMobPerExplosive,
             .min = 0.0f,
-            .max = 5.0f,
+            .max = 15.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3244,7 +4928,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra handheld grenade (frag/flash/smoke/stinger, excluding glowsticks) above item default. 0.00% disables.",
             .value = &g_optMobPerHandheld,
             .min = 0.0f,
-            .max = 5.0f,
+            .max = 15.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3256,7 +4940,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra standalone grenade launcher round (M320/M79/MGL) above item default. 0.00% disables.",
             .value = &g_optMobPerStdGl,
             .min = 0.0f,
-            .max = 5.0f,
+            .max = 15.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3268,7 +4952,7 @@ static bool register_options(void) {
             .tooltip = "Move speed % penalty per extra rocket launcher round (AT4/RPG/Carl Gustaf) above item default. 0.00% disables.",
             .value = &g_optMobPerRocket,
             .min = 0.0f,
-            .max = 10.0f,
+            .max = 25.0f,
             .format = "%.2f%%",
             .onChange = on_option_changed,
         },
@@ -3280,28 +4964,36 @@ static bool register_options(void) {
         },
         {
             .structSize = sizeof(DK2ML_Option),
-            .type = DK2ML_OPTION_FLOAT,
-            .label = "Concealment per Primary Mag",
-            .tooltip = "Concealment penalty per extra Primary magazine above baseline (and bonus below baseline). 0.00 disables.",
-            .value = &g_optConcealPerPriMag,
-            .min = 0.0f,
-            .max = 2.0f,
-            .format = "%.2f",
+            .type = DK2ML_OPTION_BOOL,
+            .label = "Enable Concealment Impact (Penalties & Bonuses)",
+            .tooltip = "OFF (default): mod does not modify Concealment (vanilla only). ON: applies the mod's per-item concealment penalties and bonuses.",
+            .value = &g_optConcealImpact,
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_CONCEAL_PRI_MAG, "Reset Concealment per Primary Mag to 0.35."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
-            .label = "Concealment per Secondary Mag",
-            .tooltip = "Concealment penalty per extra Secondary magazine above baseline (and bonus below baseline). 0.00 disables.",
-            .value = &g_optConcealPerSecMag,
+            .label = "Concealment per Primary Round",
+            .tooltip = "Concealment penalty/bonus based on total reserve Primary rounds (e.g. 6x30rd = 3x60rd). Specifically, you can modify per 30 reserve rounds impact relative to the 150-round baseline. 0.00 disables.",
+            .value = &g_optConcealPerPriMag,
             .min = 0.0f,
-            .max = 1.5f,
+            .max = 6.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
-        RAC_RESET_BTN(RESET_CONCEAL_SEC_MAG, "Reset Concealment per Secondary Mag to 0.15."),
+        RAC_RESET_BTN(RESET_CONCEAL_PRI_MAG, "Reset Concealment per Primary Round to 0.35 (per 30 rounds)."),
+        {
+            .structSize = sizeof(DK2ML_Option),
+            .type = DK2ML_OPTION_FLOAT,
+            .label = "Concealment per Secondary Round",
+            .tooltip = "Concealment penalty/bonus based on total reserve Secondary rounds (e.g. 6x15rd = 3x30rd). Specifically, you can modify per 15 reserve rounds impact relative to the 45-round baseline. 0.00 disables.",
+            .value = &g_optConcealPerSecMag,
+            .min = 0.0f,
+            .max = 5.0f,
+            .format = "%.2f",
+            .onChange = on_option_changed,
+        },
+        RAC_RESET_BTN(RESET_CONCEAL_SEC_MAG, "Reset Concealment per Secondary Round to 0.15 (per 15 rounds)."),
         {
             .structSize = sizeof(DK2ML_Option),
             .type = DK2ML_OPTION_FLOAT,
@@ -3309,7 +5001,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra shell-by-shell round above baseline (and bonus below baseline). 0.00 disables.",
             .value = &g_optConcealPerShell,
             .min = 0.0f,
-            .max = 1.0f,
+            .max = 4.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3321,7 +5013,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra underbarrel grenade launcher round above weapon default (and bonus below). 0.00 disables.",
             .value = &g_optConcealPerGl,
             .min = 0.0f,
-            .max = 2.0f,
+            .max = 6.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3333,7 +5025,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra explosive charge above item default (and bonus below). 0.00 disables.",
             .value = &g_optConcealPerExplosive,
             .min = 0.0f,
-            .max = 3.0f,
+            .max = 8.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3345,7 +5037,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra handheld grenade (excluding glowsticks) above item default. 0.00 disables.",
             .value = &g_optConcealPerHandheld,
             .min = 0.0f,
-            .max = 2.0f,
+            .max = 6.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3357,7 +5049,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra standalone grenade launcher round above item default. 0.00 disables.",
             .value = &g_optConcealPerStdGl,
             .min = 0.0f,
-            .max = 2.0f,
+            .max = 6.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3369,7 +5061,7 @@ static bool register_options(void) {
             .tooltip = "Concealment penalty per extra rocket launcher round above item default. 0.00 disables.",
             .value = &g_optConcealPerRocket,
             .min = 0.0f,
-            .max = 5.0f,
+            .max = 10.0f,
             .format = "%.2f",
             .onChange = on_option_changed,
         },
@@ -3411,6 +5103,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
         g_iniPath[sizeof(g_iniPath) / sizeof(g_iniPath[0]) - 1] = L'\0';
         load_settings();
     }
+    {
+        wchar_t localApp[2048] = {0};
+        if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, 2047) > 0) {
+            _snwprintf(g_gmoPresetRoot, sizeof(g_gmoPresetRoot) / sizeof(g_gmoPresetRoot[0]) - 1,
+                       L"%ls\\KillHouseGames\\DoorKickers2\\loadout_presets", localApp);
+            g_gmoPresetRoot[sizeof(g_gmoPresetRoot) / sizeof(g_gmoPresetRoot[0]) - 1] = L'\0';
+        }
+    }
 
     if (!resolve_all_bindings()) {
         api->Log("initialization aborted: incompatible game build or missing PDB symbols.");
@@ -3439,6 +5139,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnOpenWaypointMenu, hook_open_waypoint_menu_pre, hook_open_waypoint_menu_post, "GameGUI::OpenWaypointMenu")) return 1;
     if (!install_hook(g_fnDeployUpdateTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::Deploy_UpdateTooltip")) return 1;
     if (!install_hook(g_fnUpdateEntityTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::UpdateEntityTooltip")) return 1;
+    if (!install_hook(g_fnHumanClientOnNewState, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::OnNewStateReceived")) return 1;
+    if (!install_hook(g_fnServerOnDeployFinished, NULL, hook_server_on_deploy_finished_post, "GameServer::OnDeployFinished")) return 1;
+    if (!install_hook(g_fnNetProcessCommand, hook_net_process_command_pre, hook_net_process_command_post, "GameClient::Net_ProcessCommand")) return 1;
+    if (!install_hook(g_fnGuiActionExecute, hook_gui_action_execute_pre, hook_gui_action_execute_post, "GUI::sAction::Execute")) return 1;
+    if (!install_hook(g_fnRosterSave, NULL, hook_roster_save_post, "Roster::Save")) return 1;
 
     api->Log("%s %s ready (game v%u, enabled=%d, separateMags=%d, defPri=%d, defSec=%d, defShells=%d[step=%d], mob[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], conceal[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], hud=%d)",
              MOD_NAME, MOD_VERSION, api->GetGameVersion(),
