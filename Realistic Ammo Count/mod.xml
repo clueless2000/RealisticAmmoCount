@@ -4,8 +4,8 @@
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.2: Added Set to Default buttons for all Modloader sliders, fixed 1-loaded + N-reserve for all launchers, UtilityPouch1/2 and SupportGear1 counters, radial wheel &amp; deployment hover card sync, and live Mobility/Concealment bar updates."
+	changeNotes="1.2.2: Added reserve ammo counts, HUD readout, Mobility/Concealment scaling, loadout preset integration, and Co-op Host/Guest reciprocal sync for Breaching Shotguns and support-slot firearms (SupportGear1/2/3); fixed M3 Carl Gustaf / RPG launcher detection; fixed vanilla standalone weapon card visibility when no alternate ammo types exist."
 	languageMod=""
 	gameVersion="114"
-	version="1.2.1"
+	version="1.2.2"
 />
