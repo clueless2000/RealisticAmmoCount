@@ -1,61 +1,88 @@
-Realistic Ammo Count
+# Realistic Ammo Count (v1.2.2)
 
-A native mod (`dk2ml` API v3) for Door Kickers 2 that replaces unlimited reserve ammo on Primary and Secondary firearms with finite, per-trooper customizable magazine and shell counts, and adds customizable ammo/item counts for Underbarrel Grenade Launchers, Utility Pouches, and Support Gear 1 — complete with live Mobility & Concealment impact.
+Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
 
-* Features
+A native plugin (`dk2ml` API v3) for **Door Kickers 2** that replaces unlimited reserve ammo on Primary, Secondary, and Support-slot firearms (including Breaching Shotguns) with finite, per-trooper customizable magazine and shell counts, and adds customizable ammo/item counts for Underbarrel Grenade Launchers, Utility Pouches, and Support Gear — complete with live Mobility & Concealment impact, loadout preset integration, and two-way Co-op sync.
 
-1. Loadout Screen Controls
+Works **standalone** with vanilla DK2 + `dk2ml` (no other mods required), as well as alongside UI and content mods.
 
-Monochrome black-and-white native GUI controls placed cleanly inside the bottom of each eligible loadout card (persisted per trooper in `settings.ini` and synced with Copy/Paste Loadout):
+---
 
-- Primary & Secondary Firearms (bottom-right of weapon card — reserve ONLY, on top of 1 loaded in the weapon):
-  - Primary (magazine-fed): `0–12` reserve mags (default `5`)
-  - Secondary (magazine-fed): `0–8` reserve mags (default `3`)
-  - Shell-by-shell weapons (`cyclicReload=1`, e.g., shotguns / revolvers): `0–48` loose reserve shells (default `16`, shown as `16S`), with customizable `Shift+Click` step (`2–12`, default `4`)
+## Features
 
-- All Launchers — Fixed `1 Loaded + N Reserve` (always on, independent of the Magazine Mode toggle):
-  - Underbarrel Grenade Launchers (UBGL, bottom-left of Primary card, shown as `4G`): `0–12` reserve rounds on top of `1` chambered round (default = `nativeTotal - 1`, e.g., `4` reserve = `5` total; `0` reserve = `1` total)
-  - Standalone Grenade Launchers (`SupportGear1`, e.g., M320 / M79 / MGL): `0–12` reserve rounds on top of `1` loaded round
-  - Rocket Launchers (`SupportGear1`, e.g., AT4 / RPG / Carl Gustaf): `0–6` reserve rockets on top of `1` loaded rocket (default `0` reserve = `1` total for single-shot launchers)
+### 1. Loadout Screen Controls
+Monochrome black-and-white native GUI controls placed cleanly inside each eligible loadout card (persisted per trooper in `settings.ini` and synced with Copy/Paste Loadout):
 
-- Utility Pouches (`UtilityPouch1`, `UtilityPouch2`) & `SupportGear1` (total carried count):
-  - Explosives (breaching charges, slap charges, C4, etc.): `0–12` (default = item's native count)
-  - Handhelds (frags, flashbangs, 9-bangs, stingers, smokes, etc. — glowsticks / chemlights excluded): `0–12` (default = item's native count)
+- **Primary, Secondary & Support Firearms** *(reserve ONLY, on top of 1 loaded in the weapon)*:
+  - **Primary (magazine-fed):** `0–12` reserve mags (default `5`)
+  - **Secondary (magazine-fed):** `0–8` reserve mags (default `3`)
+  - **Shell-by-shell weapons** (`cyclicReload=1`, e.g., shotguns / revolvers): `0–48` loose reserve shells (default `16`, shown as `16S`), with customizable `Shift+Click` step (`2–12`, default `4`)
+  - **Breaching Shotguns & Support Firearms** (`SupportGear1`, `SupportGear2`, `SupportGear3` — e.g., vanilla `Breacher Shotgun`, Blue Vector `FOG_Breacher Shotgun`, or modded mag-fed support firearms): `0–48` loose reserve shells (default `8S`) or `0–8` reserve mags for mag-fed support firearms, with full reload enforcement, in-mission HUD readout, Mobility/Concealment scaling, preset support, and Co-op sync
 
-- Exclusions: Mounted weapons (e.g., DShK), enemy weapons, glowsticks, and non-consumable tools (Crowbar, Spy Camera, Lockpick, Bolt Cutters, Dynamic Hammer, Shield, etc.) are excluded.
+- **All Launchers — Fixed `1 Loaded + N Reserve`** *(always on, independent of the Magazine Mode toggle)*:
+  - **Underbarrel Grenade Launchers (UBGL)** *(bottom-left of Primary card, shown as `4G`)*: `0–12` reserve rounds on top of `1` chambered round (default = `nativeTotal - 1`, e.g., `4` reserve = `5` total; `0` reserve = `1` total)
+  - **Standalone Grenade Launchers** (`SupportGear1`, e.g., M320 / M79 / MGL): `0–12` reserve rounds on top of `1` loaded round
+  - **Rocket Launchers** (`SupportGear1`, e.g., AT4 / RPG / M3 Carl Gustaf): `0–6` reserve rockets on top of `1` loaded rocket (default `0` reserve = `1` total for single-shot launchers)
 
-2. Two Reserve Simulation Modes for Firearms (Modloader Menu)
-- Simulated Separate Magazine Tracking (ON): Tracks every reserve magazine individually. The first reload cycle loads initial reserve mags `#1..#N` strictly in order and retains partially spent mags from tactical reloads at the back (preserving `+1` chambered rounds on closed-bolt firearms). After the initial cycle, reloads pick the reserve mag with the most rounds left.
-- Pooled / CoD Style (OFF): Shared bullet pool; reloads pull only the missing rounds needed to top off the magazine.
+- **Utility Pouches (`UtilityPouch1`, `UtilityPouch2`) & `SupportGear1`** *(total carried count)*:
+  - **Explosives** (breaching charges, slap charges, C4, etc.): `0–12` (default = item's native count)
+  - **Handhelds** (frags, flashbangs, 9-bangs, stingers, smokes, etc. — glowsticks / chemlights excluded): `0–12` (default = item's native count)
 
-3. In-Mission HUD, Radial Wheel & Deployment Card Sync
-- In-Mission HUD Reserve Readout: Displays remaining reserve mags `[mags]` (separate-mag mode) or rounds/shells `(N)` (pooled / shell-by-shell mode) directly above each trooper's native weapon ammo counter.
-- Radial Action Wheel: Updates both numerator and denominator (`cur/max`, e.g., `7/7` → `6/7`) for UBGLs, standalone GLs, rocket launchers, explosives, and handhelds.
-- Deployment Screen & In-Mission Hover Card: Updates utility icon quantities (`#Inv_Utility0..3`) to match actual carried / remaining counts (both deployed and undeployed).
+- **Exclusions:** Mounted weapons (e.g., DShK), enemy weapons, glowsticks, and non-consumable tools (Crowbar, Spy Camera, Lockpick, Bolt Cutters, Dynamic Hammer, Shield, etc.) are excluded.
 
-4. Weight / Mobility & Concealment Impact
-- Carrying more reserve ammo, launcher rounds, explosives, or handhelds reduces Mobility (`%`) and Concealment; carrying less than baseline/default makes troopers lighter, faster, and more concealed.
-- Updates live on the Customization screen Mobility & Concealment stat bars when clicking `-`/`+` or adjusting sliders, and applies in-mission.
-- Modloader Menu Sliders & Reset Buttons: Individual per-item Mobility and Concealment sliders for Primary Mag, Secondary Mag, Shotgun Shell, 40mm UBGL Round, Explosive, Handheld, Standalone GL Round, and Rocket — each with its own Set to Default button, plus a Reset All Sliders to Default button.
+### 2. Two Reserve Simulation Modes for Firearms (Modloader Menu)
+- **Simulated Separate Magazine Tracking (ON):** Tracks every reserve magazine individually. The first reload cycle loads initial reserve mags `Mag #1` to `Mag #N` strictly in order and retains partially spent mags from tactical reloads at the back (preserving `+1` chambered rounds on closed-bolt firearms). After the initial cycle, reloads pick the reserve mag with the most rounds left.
+- **Pooled / CoD Style (OFF):** Shared bullet pool; reloads pull only the missing rounds needed to top off the magazine.
 
-* Installation
+### 3. In-Mission HUD, Radial Wheel & Deployment Card Sync
+- **In-Mission HUD Reserve Readout:** Displays remaining reserve mags `[mags]` (separate-mag mode) or rounds/shells `(N)` (pooled / shell-by-shell mode) directly above each trooper's native weapon ammo counter (including when switching to a Breaching Shotgun).
+- **Radial Action Wheel:** Updates both numerator and denominator (`cur/max`, e.g., `7/7` → `6/7`) for UBGLs, standalone GLs, rocket launchers, explosives, and handhelds.
+- **Deployment Screen & In-Mission Hover Card:** Updates utility icon quantities (`#Inv_Utility0..3`) to match actual carried / remaining counts (both deployed and undeployed).
+
+### 4. Weight / Mobility & Concealment Impact (Opt-In)
+- **Opt-In Toggles (default OFF):** `Enable Mobility Impact (Penalties & Bonuses)` and `Enable Concealment Impact (Penalties & Bonuses)` in the Modloader menu let you independently enable or disable the mod's Mobility and Concealment modifiers (leaving vanilla values untouched when OFF).
+- **Round-Based Scaling for Firearms:** Impact is calculated continuously from total reserve rounds carried (e.g., `6 × 30`-rd mags = `3 × 60`-rd mags, and `2 × 100`-rd LMG mags = `5 × 40`-rd AR mags):
+  - **Primary:** scaled per 30 reserve rounds relative to the 150-round baseline (`Mobility/Concealment per Primary Round`)
+  - **Secondary:** scaled per 15 reserve rounds relative to the 45-round baseline (`Mobility/Concealment per Secondary Round`)
+  - **Shell-by-shell weapons:** scaled per individual shell relative to the 16-shell baseline (8-shell baseline for Breaching Shotguns)
+- **Launchers, Explosives & Handhelds:** scaled per item relative to each item's native count.
+- **Live Updates:** Updates live on the Customization screen Mobility & Concealment stat bars when clicking `-`/`+` or adjusting sliders, and applies in-mission.
+- **Modloader Menu Sliders & Reset Buttons:** Individual Mobility (`0–15%` Primary/UBGL/Explosive/Handheld/Standalone GL, `0–10%` Secondary, `0–8%` Shell, `0–25%` Rocket) and Concealment (`0–6.0` Primary/UBGL/Handheld/Standalone GL, `0–5.0` Secondary, `0–4.0` Shell, `0–8.0` Explosive, `0–10.0` Rocket) sliders — each with its own **Set to Default** button, plus a **Reset All Sliders to Default** button.
+
+### 5. Co-op Two-Way Sync & Loadout Preset Integration
+- **Co-op Support (Host ↔ Guest):** Automatically syncs Guest trooper loadout counts (and the Guest's own Reload Style) to the Host, and broadcasts authoritative live reserve mags, reserve rounds, support-firearm reserves, UBGL/consumables, and Mobility/Concealment results back to Guest clients over DK2's native reliable channel (completely silent in chat and idle in single-player). Both players see identical reserve HUDs, radial wheel counters, and hover tooltips, and Modloader setting differences between players are completely negligible (Host's troopers use Host's Reload Style; Guest's troopers use Guest's Reload Style).
+- **Loadout Preset Integration (SP & Co-op Safe):** Automatically saves and restores RAC ammo, UBGL, consumable, and Breaching Shotgun counts alongside presets from **era's UI Enhancements** (operator `1–5`, team `1–5`, default, erase, and undo) and **Gear Management Overhaul** (Trooper, Section, and Unit presets).
+
+---
+
+## Requirements
+
+- [Door Kickers 2 Modloader (`dk2ml` 2.0.2+)](https://github.com/gabrweu/doorkickers-modloader)
+- Door Kickers 2 **game version 114** (all symbols, offsets, sizes, and enums are resolved dynamically from `DoorKickers2.pdb`)
+
+## Installation
+
 1. Install [Door Kickers 2 Modloader (`dk2ml` 2.0.2+)](https://github.com/gabrweu/doorkickers-modloader).
-2. Copy the `Direct_Fire_Control` folder to:
-   `%LOCALAPPDATA%\KillHouseGames\DoorKickers2\mods_upload\Realistic Ammo Count`
+2. Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129), or copy the `Realistic Ammo Count` folder to:
+   ```text
+   %LOCALAPPDATA%\KillHouseGames\DoorKickers2\mods_upload\Realistic Ammo Count
+   ```
 
-* Requirements
-- dk2ml 2.0.2+ (`Door Kickers 2 Modloader`)
-- Game version 114 (all symbols, offsets, sizes, and enums are resolved dynamically from `DoorKickers2.pdb`)
+## Building from Source
 
-* Building from Source
+Requires [Zig](https://ziglang.org/) (tested with Zig 0.17.x):
+
 ```powershell
 .\source\build.ps1 -Zig path\to\zig.exe
 ```
 
-* Credits
+This compiles `source/realistic_ammo_count.c` into `Realistic Ammo Count/native/realistic_ammo_count.dll`.
+
+## Credits
+
 - [Door Kickers 2 Modloader (`dk2ml`)](https://github.com/gabrweu/doorkickers-modloader) by gabrweu — required native plugin loader (API v3) and unmodified `dk2ml.h` header.
 
-* Designed for native compatibility with bascially most of any other mods.
+Designed for native compatibility with basically any other mod.
 
-*All plugin code in `source/realistic_ammo_count.c` is original; no code was copied from the gameplay/UI mods listed above.*
+*All plugin code in `source/realistic_ammo_count.c` is original; no code was copied from any other gameplay or UI mod.*
 *Developed with the full assistance of Gemini 4 Neon.*
