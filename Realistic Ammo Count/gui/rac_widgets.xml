@@ -334,6 +334,116 @@
 		</Button>
 	</Item>
 
+	<!-- Realistic Ammo Count: SupportGear2 Control (100x30, centered bottom of card, e.g. Breacher Shotgun) -->
+	<Item name="#rac_sg2_reserve" sizeX="100" sizeY="30" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="30" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_sg2_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Support Gear 2 reserve ammo / item count (Shift+Click +/- for shell step)"/>
+
+		<Button name="#rac_sg2_minus" origin="-33 0" sizeX="28" sizeY="26" tooltip="Remove reserve shell / item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg2_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_sg2_plus" origin="33 0" sizeX="28" sizeY="26" tooltip="Add reserve shell / item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg2_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
+	<!-- Realistic Ammo Count: SupportGear3 Control (100x30, centered bottom of card, e.g. Breaching Shotgun) -->
+	<Item name="#rac_sg3_reserve" sizeX="100" sizeY="30" hidden="true">
+		<StaticImage origin="0 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="30" color="0a0a0af2"/>
+		</StaticImage>
+		<StaticImage origin="0 14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="0 -14">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="100" sizeY="2" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="49 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="2" sizeY="30" color="f0f0f0ff"/>
+		</StaticImage>
+		<StaticImage origin="-18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+		<StaticImage origin="18 0">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="1" sizeY="26" color="d0d0d0cc"/>
+		</StaticImage>
+
+		<StaticText name="#rac_sg3_val" origin="0 1" text="  99  " font="paragraph_2" textColor="ffffff" tooltip="Support Gear 3 reserve ammo / item count (Shift+Click +/- for shell step)"/>
+
+		<Button name="#rac_sg3_minus" origin="-33 0" sizeX="28" sizeY="26" tooltip="Remove reserve shell / item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="-" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="-" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg3_minus"/>
+			</OnClick>
+		</Button>
+
+		<Button name="#rac_sg3_plus" origin="33 0" sizeX="28" sizeY="26" tooltip="Add reserve shell / item">
+			<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="141414f5"/>
+			<StaticText origin="0 1" text="+" font="paragraph_2" textColor="ffffff"/>
+			<OnHover>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="f0f0f0ff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="0a0a0a"/>
+			</OnHover>
+			<OnClick>
+				<RenderObject2D texture="data/textures/gui/square.tga" sizeX="28" sizeY="26" color="ffffff"/>
+				<StaticText origin="0 1" text="+" font="paragraph_2" textColor="000000"/>
+				<Action type="Callback" target="#rac_sg3_plus"/>
+			</OnClick>
+		</Button>
+	</Item>
+
 	<!-- In-Mission HUD Reserve Readout Pool (16 trooper slots, 14-char capacity each) -->
 	<StaticText name="#rac_hud_res_0"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
 	<StaticText name="#rac_hud_res_1"  origin="-4 24" align="rb" text="              " font="paragraph_3" textColor="efe2ca" hidden="true"/>
