@@ -4,7 +4,7 @@
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.2: Added reserve ammo counts, HUD readout, Mobility/Concealment scaling, loadout preset integration, and Co-op Host/Guest reciprocal sync for Breaching Shotguns and support-slot firearms (SupportGear1/2/3); fixed M3 Carl Gustaf / RPG launcher detection; fixed vanilla standalone weapon card visibility when no alternate ammo types exist."
+	changeNotes="1.2.2 Hotfix: Fixed customized mags, handhelds, UBGL, and support gear reverting to defaults in-game on deploy/state-read (added Human_Server::Deploy &amp; Human_Client::Net_SerializeStateRead hooks, deploy-phase config/name re-sync, radial wheel pre-sync, and hardened two-way Co-op sync). Includes Breaching Shotgun (SupportGear1/2/3) support, M3 Carl Gustaf detection, and standalone vanilla card fix."
 	languageMod=""
 	gameVersion="114"
 	version="1.2.2"
