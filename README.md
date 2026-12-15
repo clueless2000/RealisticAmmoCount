@@ -1,6 +1,10 @@
-# Realistic Ammo Count (v1.2.2 Hotfix)
+# Realistic Ammo Count (v1.2.2 Hotfix v2)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.2 Hotfix v2 — What Was Fixed:**
+> - **Breaching Shotgun Radial Wheel & Tooltip HUD:** Breaching Shotguns (`SupportGear1–3`) now display both loaded shells and reserve shells (`cur/max [reserve]`, e.g. `3/3 [10]`) on the radial action wheel and Deployment/In-Mission hover tooltips, matching Primary/Secondary firearms.
+> - **Breaching Shotgun Capacity (`2+1 = 3`):** Fixed cyclic closed-bolt 3-round SupportGear breaching shotguns (such as vanilla `Breacher Shotgun` and Blue Vector `FOG_Breacher Shotgun`, which define `roundsPerMagazine="3"` + `closedBolt="1"` in XML and previously spawned `4/4`) to hold **2 shells in the tube + 1 in the chamber = `3/3`** across server capacity/reloads, radial wheel, hover tooltips, top-left HUD, and two-way Co-op (Host ↔ Guest).
 
 > **v1.2.2 Hotfix — What Was Fixed:**
 > - **Problem:** Customized magazine, handheld, UBGL, and support gear counts could revert to default item values once in-game due to four interacting deploy-phase issues:
