@@ -329,6 +329,7 @@ static int64_t g_actionGrenadeLauncher = 15;
 static int64_t g_actionRocketLauncher = 16;
 static int64_t g_actionThrowGrenade = 23;
 static int64_t g_actionPlantExplosives = 24;
+static int64_t g_actionBreacherShotgun = 34;
 static int64_t g_scmdChatMsg = 11;
 static int64_t g_gcServerConnected = 2;
 static int64_t g_srvClientConnected = 2;
@@ -1485,6 +1486,19 @@ static uint32_t compute_effective_cfg_hash(uint32_t entityId, const char* troope
     return h ? h : 1u;
 }
 
+/* Breaching shotguns (3-rd XML + closedBolt=1) hold 2 in tube + 1 in chamber = 3 loaded. */
+static int32_t support_firearm_effective_mag_size(int32_t rawMagSize, bool isCyclic, bool closedBolt) {
+    if (isCyclic && closedBolt && rawMagSize == 3) return 2;
+    return rawMagSize;
+}
+
+static int support_firearm_template_max_loaded(const void* eqpTemplate, int32_t rawMagSize, bool isCyclic) {
+    float cb = 0.0f;
+    bool closedBolt = (eqpTemplate && modparams_get_float(eqpTemplate, "closedBolt", &cb) && cb > 0.5f);
+    int32_t effMag = support_firearm_effective_mag_size(rawMagSize > 0 ? rawMagSize : 3, isCyclic, closedBolt);
+    return (int)(effMag + (closedBolt ? 1 : 0));
+}
+
 static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* trooperName) {
     if (!st) return;
     bool isPrimary = (st->slot == (int32_t)g_slotPrimary);
@@ -1499,6 +1513,18 @@ static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* tro
     int count = isSupport
         ? get_effective_support_firearm_count(st->ownerId, trooperName, st->isCyclic)
         : get_effective_reserve_count(st->ownerId, trooperName, isPrimary, st->isCyclic);
+    if (isSupport && st->isCyclic && st->closedBolt && st->firearm) {
+        int32_t maxLoaded = st->magSize + 1;
+        *(uint16_t*)((uint8_t*)st->firearm + g_offFirearmMagSize) = (uint16_t)st->magSize;
+        if (!st->hasBeenUsed || !is_mission_clock_started()) {
+            int32_t* pQty = (int32_t*)((uint8_t*)st->firearm + g_offEqpQuantity);
+            uint16_t curProjs = qty_get_projectiles(*pQty);
+            int32_t packed = qty_pack((uint16_t)maxLoaded, curProjs);
+            *pQty = packed;
+            st->prevBullets = maxLoaded;
+            sync_human_client_slot_quantity(st->ownerId, st->slot, packed);
+        }
+    }
     if (st->isCyclic) {
         st->magCount = 0;
         st->reserveRounds = count;
@@ -1689,12 +1715,25 @@ static FirearmAmmoState* register_firearm_for_human(void* humanServer, void* fir
                 int curGl = (int)qty_get_projectiles(rq);
                 if (!clockRunning && curGl != existing->glMax) glReset = true;
             }
-            if (nameChanged || cfgChanged || glReset) {
+            bool supCapReset = false;
+            if (is_support_slot_enum(existing->slot) && existing->isCyclic && existing->closedBolt && !clockRunning) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)existing->firearm + g_offEqpQuantity);
+                int curB = (int)qty_get_bullets(rq);
+                uint16_t curMagSz = *(const uint16_t*)((const uint8_t*)existing->firearm + g_offFirearmMagSize);
+                if (curB != existing->magSize + 1 || (int32_t)curMagSz != existing->magSize) supCapReset = true;
+            }
+            if (nameChanged || cfgChanged || glReset || supCapReset) {
                 apply_initial_reserve_to_state(existing, name);
                 refresh_human_server_mobility_and_concealment(humanServer);
             }
         }
-        if (existing->hasGl) {
+        if (is_support_slot_enum(existing->slot) && existing->isCyclic && existing->closedBolt) {
+            uint16_t* pMagSz = (uint16_t*)((uint8_t*)existing->firearm + g_offFirearmMagSize);
+            if ((int32_t)(*pMagSz) != existing->magSize) {
+                *pMagSz = (uint16_t)existing->magSize;
+            }
+        }
+        if (existing->hasGl || is_support_slot_enum(existing->slot)) {
             int32_t rq = *(const int32_t*)((const uint8_t*)existing->firearm + g_offEqpQuantity);
             sync_human_client_slot_quantity(ownerId, existing->slot, rq);
         }
@@ -1714,6 +1753,9 @@ static FirearmAmmoState* register_firearm_for_human(void* humanServer, void* fir
 
     bool isCyclic = template_is_cyclic_reload(firearm) || template_is_cyclic_reload(tmpl);
     bool closedBolt = (*(const uint8_t*)((const uint8_t*)firearm + g_offFirearmClosedBolt)) != 0;
+    if (is_support_slot_enum(slot)) {
+        magSize = support_firearm_effective_mag_size(magSize, isCyclic, closedBolt);
+    }
 
     int32_t nativeGl = (int32_t)(*(const uint16_t*)((const uint8_t*)firearm + g_offFirearmMagSizeProj));
     int32_t tmplGl = 0;
@@ -2670,6 +2712,15 @@ static int hook_open_waypoint_menu_pre(DK2ML_Regs* regs, void* user) {
                         sync_human_client_slot_quantity(ownerId, slot, rq);
                     }
                 }
+                for (int s = 0; s < 3; ++s) {
+                    int64_t sl = support_slot_enum(s);
+                    if (sl < 0 || sl >= 27 || !eqpSlots[sl]) continue;
+                    FirearmAmmoState* fst = find_firearm_state(eqpSlots[sl]);
+                    if (fst) {
+                        int32_t rq = *(const int32_t*)((const uint8_t*)fst->firearm + g_offEqpQuantity);
+                        sync_human_client_slot_quantity(ownerId, (int32_t)sl, rq);
+                    }
+                }
             }
         } else {
             CoopSyncedTrooper* cs = find_coop_synced(ownerId, false);
@@ -2753,6 +2804,36 @@ static void patch_waypoint_menu_button_for_item(void* const* btns, bool* btnClai
     }
 }
 
+static void patch_waypoint_menu_button_for_support_firearm(void* const* btns, bool* btnClaimed, int nBtns,
+                                                           int curLoaded, int maxLoaded, int dispReserve,
+                                                           uint32_t ownerId) {
+    for (int i = 0; i < nBtns; ++i) {
+        if (!btns[i] || btnClaimed[i]) continue;
+        if (!button_matches_action_type(btns[i], (int32_t)g_actionBreacherShotgun)) continue;
+        void* qtyItem = g_api->GuiFind(btns[i], "#quantity");
+        if (!qtyItem || !is_gui_item_visible(qtyItem)) continue;
+
+        const char* curTxt = read_static_text_str(qtyItem);
+        int dispCur = curLoaded;
+        if (curTxt && curTxt[0] && strchr(curTxt, '/') != NULL) {
+            int parsedCur = -1;
+            if (sscanf(curTxt, "%d/", &parsedCur) == 1 && parsedCur >= 0) {
+                dispCur = (parsedCur <= maxLoaded) ? parsedCur : maxLoaded;
+            }
+        }
+        char newText[32];
+        snprintf(newText, sizeof(newText), "%d/%d [%d]", dispCur, maxLoaded, dispReserve);
+        if (strcmp(curTxt, newText) != 0) {
+            g_fnStaticTextChangeText(qtyItem, newText);
+            if (!g_loggedGlWheel) {
+                g_loggedGlWheel = true;
+                g_api->Log("Updated Breacher Shotgun radial counter (trooper=%u, old='%s' -> '%s')", ownerId, curTxt, newText);
+            }
+        }
+        btnClaimed[i] = true;
+    }
+}
+
 static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
     (void)user;
     void* gameGui = (void*)(uintptr_t)regs->scratch[0];
@@ -2810,6 +2891,17 @@ static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
                                                 gear_kind_action_type(k),
                                                 curVal, nat, cs->gearMax[g], ownerId);
         }
+        if (cs->supSlot >= 0 && cs->supSlot < 27) {
+            const void* st = *(const void* const*)(invBase + (size_t)cs->supSlot * g_szEqpClient + g_offEqpClientItem);
+            int32_t rawQ = *(const int32_t*)(invBase + (size_t)cs->supSlot * g_szEqpClient + g_offEqpClientQty);
+            int32_t rawMag = st ? template_get_mag_size(st) : 3;
+            int maxLoaded = support_firearm_template_max_loaded(st, rawMag, cs->supCyclic);
+            int curLoaded = (int)qty_get_bullets(rawQ);
+            if (curLoaded > maxLoaded) curLoaded = maxLoaded;
+            int dispRes = (!cs->supCyclic && cs->separateMags) ? cs->supMags : cs->supRounds;
+            patch_waypoint_menu_button_for_support_firearm(btns, btnClaimed, nBtns,
+                                                           curLoaded, maxLoaded, dispRes, ownerId);
+        }
         return;
     }
 
@@ -2843,13 +2935,30 @@ static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
                                             gear_kind_action_type(gs->kind),
                                             curVal, gs->nativeMax, gs->customMax, ownerId);
     }
+
+    /* 3. SupportGear1/2/3 Breaching Shotguns / Support Firearms: show loaded (cur/max) + [reserve] */
+    for (int s = 0; s < 3; ++s) {
+        int64_t sl = support_slot_enum(s);
+        if (sl < 0 || sl >= 27 || !eqpSlots[sl]) continue;
+        FirearmAmmoState* fst = find_firearm_state(eqpSlots[sl]);
+        if (!fst) continue;
+        int32_t rawQty = *(const int32_t*)((const uint8_t*)fst->firearm + g_offEqpQuantity);
+        int curLoaded = (int)qty_get_bullets(rawQty);
+        int maxLoaded = fst->magSize + (fst->closedBolt ? 1 : 0);
+        bool useSep = get_effective_separate_mags(ownerId);
+        int dispRes = (!fst->isCyclic && useSep) ? fst->magCount : fst->reserveRounds;
+        patch_waypoint_menu_button_for_support_firearm(btns, btnClaimed, nBtns,
+                                                       curLoaded, maxLoaded, dispRes, ownerId);
+    }
 }
 
 /* --- Hooks: Deployment & In-Mission Human Tooltip Card (HUD_Human_Tooltip Utility Counts) --- */
 
 typedef struct TooltipUtilEntry {
     bool isCustom;
+    bool isCustomText;
     int count;
+    char text[24];
 } TooltipUtilEntry;
 
 /* Collect the ordered utility icons that DK2 places into #Inv_Utility0..3:
@@ -2887,6 +2996,7 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
             if (st && st->hasGl && n < 4) {
                 int32_t rawQty = *(const int32_t*)((const uint8_t*)st->firearm + g_offEqpQuantity);
                 out[n].isCustom = true;
+                out[n].isCustomText = false;
                 out[n].count = (int)qty_get_projectiles(rawQty);
                 n++;
             }
@@ -2897,14 +3007,58 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
             GearSlotState* gs = find_gear_state(eqp);
             if (gs) {
                 out[n].isCustom = true;
+                out[n].isCustomText = false;
                 out[n].count = gear_read_cur_count(gs);
                 n++;
             } else {
-                const void* tmpl = *(const void* const*)((const uint8_t*)eqp + g_offEqpTemplate);
+                FirearmAmmoState* fst = (g == 2) ? find_firearm_state(eqp) : NULL;
+                if (fst) {
+                    int32_t rq = *(const int32_t*)((const uint8_t*)fst->firearm + g_offEqpQuantity);
+                    int curL = (int)qty_get_bullets(rq);
+                    int maxL = fst->magSize + (fst->closedBolt ? 1 : 0);
+                    if (curL > maxL) curL = maxL;
+                    bool useSep = get_effective_separate_mags(fst->ownerId);
+                    int dispR = (!fst->isCyclic && useSep) ? fst->magCount : fst->reserveRounds;
+                    out[n].isCustom = true;
+                    out[n].isCustomText = true;
+                    snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", curL, maxL, dispR);
+                    n++;
+                } else {
+                    const void* tmpl = *(const void* const*)((const uint8_t*)eqp + g_offEqpTemplate);
+                    if (tmpl) {
+                        int32_t eqpType = *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType);
+                        if (eqpType == (int32_t)g_eqpTypeGrenade || eqpType == (int32_t)g_eqpTypeExplosive) {
+                            out[n].isCustom = false;
+                            out[n].isCustomText = false;
+                            out[n].count = 0;
+                            n++;
+                        }
+                    }
+                }
+            }
+        }
+        for (int s = 1; s <= 2 && n < 4; ++s) {
+            int64_t sl = support_slot_enum(s);
+            if (sl < 0 || sl >= 27 || !eqpSlots[sl]) continue;
+            FirearmAmmoState* fst = find_firearm_state(eqpSlots[sl]);
+            if (fst) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)fst->firearm + g_offEqpQuantity);
+                int curL = (int)qty_get_bullets(rq);
+                int maxL = fst->magSize + (fst->closedBolt ? 1 : 0);
+                if (curL > maxL) curL = maxL;
+                bool useSep = get_effective_separate_mags(fst->ownerId);
+                int dispR = (!fst->isCyclic && useSep) ? fst->magCount : fst->reserveRounds;
+                out[n].isCustom = true;
+                out[n].isCustomText = true;
+                snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", curL, maxL, dispR);
+                n++;
+            } else {
+                const void* tmpl = *(const void* const*)((const uint8_t*)eqpSlots[sl] + g_offEqpTemplate);
                 if (tmpl) {
-                    int32_t eqpType = *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType);
-                    if (eqpType == (int32_t)g_eqpTypeGrenade || eqpType == (int32_t)g_eqpTypeExplosive) {
+                    int32_t et = *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType);
+                    if (et == (int32_t)g_eqpTypeGrenade || et == (int32_t)g_eqpTypeExplosive) {
                         out[n].isCustom = false;
+                        out[n].isCustomText = false;
                         out[n].count = 0;
                         n++;
                     }
@@ -2930,6 +3084,7 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
             int32_t natGl = 0;
             if (priTmpl && template_detect_ubgl(priTmpl, &natGl) && cs->glCur >= 0 && n < 4) {
                 out[n].isCustom = true;
+                out[n].isCustomText = false;
                 out[n].count = cs->glCur;
                 n++;
             }
@@ -2940,12 +3095,51 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
                 GearItemKind k = classify_gear_template(gt, &nat);
                 if (k != GEAR_NONE && cs->gearCur[g] >= 0) {
                     out[n].isCustom = true;
+                    out[n].isCustomText = false;
                     out[n].count = cs->gearCur[g];
+                    n++;
+                } else if (g == 2 && cs->supSlot == (int32_t)g_slotSupport1) {
+                    int32_t rawQ = *(const int32_t*)(invBase + (size_t)cs->supSlot * g_szEqpClient + g_offEqpClientQty);
+                    int32_t rawMag = template_get_mag_size(gt);
+                    int maxL = support_firearm_template_max_loaded(gt, rawMag, cs->supCyclic);
+                    int curL = (int)qty_get_bullets(rawQ);
+                    if (curL > maxL) curL = maxL;
+                    int dispR = (!cs->supCyclic && cs->separateMags) ? cs->supMags : cs->supRounds;
+                    out[n].isCustom = true;
+                    out[n].isCustomText = true;
+                    snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", curL, maxL, dispR);
                     n++;
                 } else {
                     int32_t et = *(const int32_t*)((const uint8_t*)gt + g_offEqpTmplType);
                     if (et == (int32_t)g_eqpTypeGrenade || et == (int32_t)g_eqpTypeExplosive) {
                         out[n].isCustom = false;
+                        out[n].isCustomText = false;
+                        out[n].count = 0;
+                        n++;
+                    }
+                }
+            }
+            for (int s = 1; s <= 2 && n < 4; ++s) {
+                int64_t sl = support_slot_enum(s);
+                if (sl < 0 || sl >= 27) continue;
+                const void* st = *(const void* const*)(invBase + (size_t)sl * g_szEqpClient + g_offEqpClientItem);
+                if (!st) continue;
+                if (cs->supSlot == (int32_t)sl) {
+                    int32_t rawQ = *(const int32_t*)(invBase + (size_t)sl * g_szEqpClient + g_offEqpClientQty);
+                    int32_t rawMag = template_get_mag_size(st);
+                    int maxL = support_firearm_template_max_loaded(st, rawMag, cs->supCyclic);
+                    int curL = (int)qty_get_bullets(rawQ);
+                    if (curL > maxL) curL = maxL;
+                    int dispR = (!cs->supCyclic && cs->separateMags) ? cs->supMags : cs->supRounds;
+                    out[n].isCustom = true;
+                    out[n].isCustomText = true;
+                    snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", curL, maxL, dispR);
+                    n++;
+                } else {
+                    int32_t et = *(const int32_t*)((const uint8_t*)st + g_offEqpTmplType);
+                    if (et == (int32_t)g_eqpTypeGrenade || et == (int32_t)g_eqpTypeExplosive) {
+                        out[n].isCustom = false;
+                        out[n].isCustomText = false;
                         out[n].count = 0;
                         n++;
                     }
@@ -2979,6 +3173,7 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
                 int32_t nativeGlMax = 0;
                 if (template_detect_ubgl(priTmpl, &nativeGlMax) && n < 4) {
                     out[n].isCustom = true;
+                    out[n].isCustomText = false;
                     out[n].count = get_trooper_gl_total(rName, nativeGlMax);
                     n++;
                 }
@@ -2994,12 +3189,51 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
                     GearItemKind k = classify_gear_template(gt, &nat);
                     if (k != GEAR_NONE && nat > 0) {
                         out[n].isCustom = true;
+                        out[n].isCustomText = false;
                         out[n].count = get_trooper_gear_total_count(rName, g, k, nat);
                         n++;
+                    } else if (g == 2) {
+                        int32_t magSz = 0;
+                        bool cyc = false;
+                        if (template_is_support_firearm(gt, &magSz, &cyc)) {
+                            int maxL = support_firearm_template_max_loaded(gt, magSz, cyc);
+                            int dispR = get_trooper_support_firearm_count(rName, cyc);
+                            out[n].isCustom = true;
+                            out[n].isCustomText = true;
+                            snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", maxL, maxL, dispR);
+                            n++;
+                        }
                     } else {
                         int32_t eqpType = *(const int32_t*)((const uint8_t*)gt + g_offEqpTmplType);
                         if (eqpType == (int32_t)g_eqpTypeGrenade || eqpType == (int32_t)g_eqpTypeExplosive) {
                             out[n].isCustom = false;
+                            out[n].isCustomText = false;
+                            out[n].count = 0;
+                            n++;
+                        }
+                    }
+                }
+                for (int s = 1; s <= 2 && n < 4; ++s) {
+                    const uint8_t* se = invBase + (size_t)support_slot_enum(s) * g_szStaticStr48;
+                    const char* sName = (const char*)(se + g_offStaticStr48Buf);
+                    if (!sName[0]) continue;
+                    const void* st = lookup_equipment_template(
+                        *(const uint32_t*)(se + g_offStaticStr48Hash), sName);
+                    if (!st) continue;
+                    int32_t magSz = 0;
+                    bool cyc = false;
+                    if (template_is_support_firearm(st, &magSz, &cyc)) {
+                        int maxL = support_firearm_template_max_loaded(st, magSz, cyc);
+                        int dispR = get_trooper_support_firearm_count(rName, cyc);
+                        out[n].isCustom = true;
+                        out[n].isCustomText = true;
+                        snprintf(out[n].text, sizeof(out[n].text), "%d/%d [%d]", maxL, maxL, dispR);
+                        n++;
+                    } else {
+                        int32_t et = *(const int32_t*)((const uint8_t*)st + g_offEqpTmplType);
+                        if (et == (int32_t)g_eqpTypeGrenade || et == (int32_t)g_eqpTypeExplosive) {
+                            out[n].isCustom = false;
+                            out[n].isCustomText = false;
                             out[n].count = 0;
                             n++;
                         }
@@ -3034,8 +3268,12 @@ static void patch_human_tooltip_counts(void* gameGui) {
         void* qtyItem = g_api->GuiFind(utilItem, "#Quantity");
         if (!qtyItem) continue;
 
-        char buf[16];
-        snprintf(buf, sizeof(buf), "%d", entries[i].count);
+        char buf[24];
+        if (entries[i].isCustomText) {
+            snprintf(buf, sizeof(buf), "%s", entries[i].text);
+        } else {
+            snprintf(buf, sizeof(buf), "%d", entries[i].count);
+        }
         const char* curTxt = read_static_text_str(qtyItem);
         if (strcmp(curTxt, buf) != 0) {
             g_fnStaticTextChangeText(qtyItem, buf);
@@ -3681,6 +3919,18 @@ static void coop_guest_apply_synced_to_client_inventory(uint32_t entityId, const
             *pQty = cs->gearCur[g];
         }
     }
+    if (cs->supSlot >= 0 && cs->supSlot < 27) {
+        uint8_t* se = invBase + (size_t)cs->supSlot * g_szEqpClient;
+        const void* tmpl = *(const void* const*)(se + g_offEqpClientItem);
+        if (tmpl) {
+            int maxL = support_firearm_template_max_loaded(tmpl, template_get_mag_size(tmpl), cs->supCyclic);
+            int32_t* pQty = (int32_t*)(se + g_offEqpClientQty);
+            uint16_t curB = qty_get_bullets(*pQty);
+            if ((int)curB > maxL) {
+                *pQty = qty_pack((uint16_t)maxL, qty_get_projectiles(*pQty));
+            }
+        }
+    }
 }
 
 static void coop_handle_sync_msg(const char* txt) {
@@ -3725,6 +3975,7 @@ static void coop_handle_sync_msg(const char* txt) {
                 cs->supCyclic = (sCy != 0);
                 cs->supMags = sM;
                 cs->supRounds = sR;
+                coop_guest_apply_synced_to_client_inventory((uint32_t)eid, cs);
             }
         }
     } else if (kind == 'A') {
@@ -4006,6 +4257,15 @@ static void hook_human_client_on_new_state_post(DK2ML_Regs* regs, void* user) {
             if (gs) {
                 int32_t rq = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
                 sync_human_client_slot_quantity(eid, slot, rq);
+            }
+        }
+        for (int s = 0; s < 3; ++s) {
+            int64_t sl = support_slot_enum(s);
+            if (sl < 0 || sl >= 27 || !eqpSlots[sl]) continue;
+            FirearmAmmoState* fst = find_firearm_state(eqpSlots[sl]);
+            if (fst) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)fst->firearm + g_offEqpQuantity);
+                sync_human_client_slot_quantity(eid, (int32_t)sl, rq);
             }
         }
     } else {
@@ -4959,6 +5219,7 @@ static bool resolve_all_bindings(void) {
     if (!req_enum("eActionType", "ACTION_ROCKET_LAUNCHER", &g_actionRocketLauncher)) return false;
     if (!req_enum("eActionType", "ACTION_THROW_GRENADE", &g_actionThrowGrenade)) return false;
     if (!req_enum("eActionType", "ACTION_PLANT_EXPLOSIVES", &g_actionPlantExplosives)) return false;
+    if (!req_enum("eActionType", "ACTION_BREACHER_SHOTGUN", &g_actionBreacherShotgun)) return false;
     if (!req_enum("eServerCommand", "SCMD_CHAT_MSG", &g_scmdChatMsg)) return false;
     if (!req_enum("GameClient::Server::eServerState", "STATE_CONNECTED", &g_gcServerConnected)) return false;
     if (!req_enum("sClient::eClientState", "STATE_CONNECTED", &g_srvClientConnected)) return false;
