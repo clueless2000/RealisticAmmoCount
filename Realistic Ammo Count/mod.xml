@@ -4,8 +4,8 @@
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.2 Hotfix: Fixed customized mags, handhelds, UBGL, and support gear reverting to defaults in-game on deploy/state-read (added Human_Server::Deploy &amp; Human_Client::Net_SerializeStateRead hooks, deploy-phase config/name re-sync, radial wheel pre-sync, and hardened two-way Co-op sync). Includes Breaching Shotgun (SupportGear1/2/3) support, M3 Carl Gustaf detection, and standalone vanilla card fix."
+	changeNotes="1.2.3: Added FPV Drone / deployable drone count (1-6) with native multi-drone spawning via GameServer::AddDelayedEntitySpawn (Blue Vector BV_Drone, FBI HRT Drone HRT, etc.), fixed Breaching Shotgun capacity (2+1 = 3/3) and radial/tooltip reserve display, and optimized DLL/thumbnail size and INI lookup performance."
 	languageMod=""
 	gameVersion="114"
-	version="1.2.2"
+	version="1.2.3"
 />
