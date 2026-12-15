@@ -180,6 +180,8 @@ static void* g_fnOpenWaypointMenu = NULL;
 static void* g_fnDeployUpdateTooltip = NULL;
 static void* g_fnUpdateEntityTooltip = NULL;
 static void* g_fnHumanClientOnNewState = NULL;
+static void* g_fnHumanClientNetRead = NULL;
+static void* g_fnHumanServerDeploy = NULL;
 static void* g_fnServerOnDeployFinished = NULL;
 static void* g_fnNetProcessCommand = NULL;
 static void* g_fnGuiActionExecute = NULL;
@@ -192,6 +194,7 @@ static uint32_t g_mobHookCalls = 0;
 
 /* Resolved field offsets */
 static int32_t g_offEntityPool = -1;
+static int32_t g_offGameCommonTime = -1;
 static int32_t g_offEntityId = -1;
 static int32_t g_offHumanServerType = -1;
 static int32_t g_offMobModMove = -1;
@@ -440,7 +443,9 @@ typedef struct FirearmAmmoState {
     bool isCyclic;
     bool closedBolt;
     bool trooperNameResolved;   /* becomes true once Human_Client::m_humanId is available */
-    bool hasBeenUsed;           /* true after first shot or reload */
+    char resolvedName[48];      /* tracks last resolved trooper name so placeholder->trooper swaps re-apply */
+    uint32_t appliedCfgHash;    /* detects config edits during deploy/planning (m_gameTime <= 0) */
+    bool hasBeenUsed;           /* true after first shot or reload (only once m_gameTime > 0) */
     bool reloadConsumed;        /* prevents double-deducting during a single mag reload */
     int32_t magSize;
     int32_t prevBullets;        /* low 16 bits of m_quantity */
@@ -475,6 +480,8 @@ typedef struct GearSlotState {
     int gearIdx;                /* 0=UP1, 1=UP2, 2=SG1 */
     GearItemKind kind;
     bool trooperNameResolved;
+    char resolvedName[48];
+    uint32_t appliedCfgHash;
     bool hasBeenUsed;
     int32_t nativeMax;
     int32_t customMax;
@@ -1426,6 +1433,58 @@ static void apply_gl_count_to_firearm(FirearmAmmoState* st, const char* trooperN
     sync_human_client_slot_quantity(st->ownerId, st->slot, packed);
 }
 
+static int32_t get_mission_game_time(void) {
+    if (g_offGameCommonTime < 0) return 1;
+    void* gs = g_ppGameServer ? *g_ppGameServer : NULL;
+    if (gs) return *(const int32_t*)((const uint8_t*)gs + g_offGameCommonTime);
+    void* gc = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (gc) return *(const int32_t*)((const uint8_t*)gc + g_offGameCommonTime);
+    return 0;
+}
+
+static bool is_mission_clock_started(void) {
+    return get_mission_game_time() > 0;
+}
+
+static uint32_t compute_effective_cfg_hash(uint32_t entityId, const char* trooperName) {
+    uint32_t h = 2166136261u;
+    int vals[12] = {
+        g_optDefaultPrimaryMags, g_optDefaultSecondaryMags, g_optDefaultShells,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1
+    };
+    CoopRemoteCfg* rc = find_coop_remote_cfg(entityId, false);
+    if (rc && rc->valid) {
+        vals[3]  = rc->primaryMags;
+        vals[4]  = rc->primaryShells;
+        vals[5]  = rc->secondaryMags;
+        vals[6]  = rc->secondaryShells;
+        vals[7]  = rc->primaryGl;
+        vals[8]  = rc->utility1;
+        vals[9]  = rc->utility2;
+        vals[10] = rc->support1;
+        vals[11] = rc->supportFirearm;
+    } else if (trooperName && trooperName[0]) {
+        load_trooper_cfg_from_ini(trooperName);
+        TrooperReserveConfig* cfg = find_or_create_trooper_cfg(trooperName, false);
+        if (cfg) {
+            vals[3]  = cfg->primaryMags;
+            vals[4]  = cfg->primaryShells;
+            vals[5]  = cfg->secondaryMags;
+            vals[6]  = cfg->secondaryShells;
+            vals[7]  = cfg->primaryGl;
+            vals[8]  = cfg->utility1;
+            vals[9]  = cfg->utility2;
+            vals[10] = cfg->support1;
+            vals[11] = cfg->supportFirearm;
+        }
+    }
+    for (int i = 0; i < 12; ++i) {
+        h ^= (uint32_t)(vals[i] + 100);
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+
 static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* trooperName) {
     if (!st) return;
     bool isPrimary = (st->slot == (int32_t)g_slotPrimary);
@@ -1433,7 +1492,10 @@ static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* tro
     if (trooperName && trooperName[0]) {
         load_trooper_cfg_from_ini(trooperName);
         st->trooperNameResolved = true;
+        strncpy(st->resolvedName, trooperName, sizeof(st->resolvedName) - 1);
+        st->resolvedName[sizeof(st->resolvedName) - 1] = '\0';
     }
+    st->appliedCfgHash = compute_effective_cfg_hash(st->ownerId, trooperName);
     int count = isSupport
         ? get_effective_support_firearm_count(st->ownerId, trooperName, st->isCyclic)
         : get_effective_reserve_count(st->ownerId, trooperName, isPrimary, st->isCyclic);
@@ -1448,7 +1510,7 @@ static void apply_initial_reserve_to_state(FirearmAmmoState* st, const char* tro
             st->magFresh[i] = true;
         }
     }
-    if (st->hasGl && !st->hasBeenUsed) {
+    if (st->hasGl && (!st->hasBeenUsed || !is_mission_clock_started())) {
         apply_gl_count_to_firearm(st, trooperName);
     }
 }
@@ -1489,7 +1551,10 @@ static void apply_initial_gear_count(GearSlotState* gs, const char* trooperName)
     if (trooperName && trooperName[0]) {
         load_trooper_cfg_from_ini(trooperName);
         gs->trooperNameResolved = true;
+        strncpy(gs->resolvedName, trooperName, sizeof(gs->resolvedName) - 1);
+        gs->resolvedName[sizeof(gs->resolvedName) - 1] = '\0';
     }
+    gs->appliedCfgHash = compute_effective_cfg_hash(gs->ownerId, trooperName);
     int customTotal = get_effective_gear_total(gs->ownerId, trooperName, gs->gearIdx, gs->kind, gs->nativeMax);
     gs->customMax = customTotal;
     gs->prevQty = customTotal;
@@ -1608,14 +1673,30 @@ static FirearmAmmoState* register_firearm_for_human(void* humanServer, void* fir
 
     FirearmAmmoState* existing = find_firearm_state(firearm);
     if (existing) {
-        if (!existing->trooperNameResolved && !existing->hasBeenUsed) {
+        bool clockRunning = is_mission_clock_started();
+        if (!clockRunning) {
+            existing->hasBeenUsed = false;
+        }
+        if (!existing->hasBeenUsed) {
             const char* name = get_trooper_name_from_entity_id(ownerId);
-            if (name[0]) {
+            bool nameChanged = (name[0] != '\0') &&
+                               (!existing->trooperNameResolved || _stricmp(existing->resolvedName, name) != 0);
+            uint32_t curHash = compute_effective_cfg_hash(ownerId, name);
+            bool cfgChanged = (curHash != existing->appliedCfgHash);
+            bool glReset = false;
+            if (existing->hasGl && existing->glApplied) {
+                int32_t rq = *(const int32_t*)((const uint8_t*)existing->firearm + g_offEqpQuantity);
+                int curGl = (int)qty_get_projectiles(rq);
+                if (!clockRunning && curGl != existing->glMax) glReset = true;
+            }
+            if (nameChanged || cfgChanged || glReset) {
                 apply_initial_reserve_to_state(existing, name);
-                /* Now that trooperName is known, push their customized mobility &
-                 * concealment deltas onto Human_Server immediately! */
                 refresh_human_server_mobility_and_concealment(humanServer);
             }
+        }
+        if (existing->hasGl) {
+            int32_t rq = *(const int32_t*)((const uint8_t*)existing->firearm + g_offEqpQuantity);
+            sync_human_client_slot_quantity(ownerId, existing->slot, rq);
         }
         return existing;
     }
@@ -1679,18 +1760,33 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
 
     GearSlotState* existing = find_gear_state(equipment);
     if (existing) {
+        bool clockRunning = is_mission_clock_started();
+        if (!clockRunning) {
+            existing->hasBeenUsed = false;
+        }
         int cur = gear_read_cur_count(existing);
         if (!existing->hasBeenUsed) {
-            if (!existing->trooperNameResolved) {
-                const char* name = get_trooper_name_from_entity_id(ownerId);
-                if (name[0]) {
+            const char* name = get_trooper_name_from_entity_id(ownerId);
+            bool nameChanged = (name[0] != '\0') &&
+                               (!existing->trooperNameResolved || _stricmp(existing->resolvedName, name) != 0);
+            uint32_t curHash = compute_effective_cfg_hash(ownerId, name);
+            bool cfgChanged = (curHash != existing->appliedCfgHash);
+            if (nameChanged || cfgChanged) {
+                apply_initial_gear_count(existing, name);
+                refresh_human_server_mobility_and_concealment(humanServer);
+                return existing;
+            }
+            if (!clockRunning) {
+                /* During deploy/planning, NEVER mark used — always enforce customMax if engine reset it */
+                if (cur != existing->customMax) {
                     apply_initial_gear_count(existing, name);
-                    refresh_human_server_mobility_and_concealment(humanServer);
                     return existing;
                 }
             } else {
                 void* equipped = *(void**)((uint8_t*)humanServer + g_offHumanServerEquipped);
-                if (cur == existing->prevQty - 1 || (cur < existing->prevQty && equipped == existing->equipment)) {
+                bool genuineUse = (cur < existing->prevQty) &&
+                                  (equipped == existing->equipment || cur != existing->nativeMax);
+                if (genuineUse) {
                     existing->hasBeenUsed = true;
                 } else if (cur == existing->nativeMax && existing->customMax != existing->nativeMax && equipped != existing->equipment) {
                     /* Engine reset m_quantity back to template default on deploy transition — restore customMax */
@@ -1737,12 +1833,52 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
     return gs;
 }
 
+static void purge_stale_entries_for_human(void* humanServer, uint32_t ownerId) {
+    if (!humanServer || ownerId == 0) return;
+    void** eqpSlots = (void**)((uint8_t*)humanServer + g_offHumanServerInventory + g_offInvEquipment);
+
+    int dst = 0;
+    for (int i = 0; i < g_firearmCount; ++i) {
+        bool keep = true;
+        if (g_firearms[i].ownerId == ownerId) {
+            int32_t sl = g_firearms[i].slot;
+            if (sl < 0 || sl >= 27 || eqpSlots[sl] != g_firearms[i].firearm) {
+                keep = false;
+            }
+        }
+        if (keep) {
+            if (dst != i) g_firearms[dst] = g_firearms[i];
+            dst++;
+        }
+    }
+    g_firearmCount = dst;
+
+    dst = 0;
+    for (int i = 0; i < g_gearItemCount; ++i) {
+        bool keep = true;
+        if (g_gearItems[i].ownerId == ownerId) {
+            int32_t sl = g_gearItems[i].slot;
+            if (sl < 0 || sl >= 27 || eqpSlots[sl] != g_gearItems[i].equipment) {
+                keep = false;
+            }
+        }
+        if (keep) {
+            if (dst != i) g_gearItems[dst] = g_gearItems[i];
+            dst++;
+        }
+    }
+    g_gearItemCount = dst;
+}
+
 static void ensure_human_firearms_tracked(void* humanServer) {
     if (!humanServer) return;
     int32_t hType = *(const int32_t*)((const uint8_t*)humanServer + g_offHumanServerType);
     if (hType != (int32_t)g_humanTypeGoodGuy) return;
 
     uint32_t hid = *(const uint32_t*)((const uint8_t*)humanServer + g_offEntityId);
+    if (!is_mission_clock_started()) {
+        purge_stale_entries_for_human(humanServer, hid);
+    }
     void** eqpSlots = (void**)((uint8_t*)humanServer + g_offHumanServerInventory + g_offInvEquipment);
 
     /* Primary (1), Secondary (5), and SupportGear1/2/3 bullet firearms (e.g., Breacher Shotgun).
@@ -1998,7 +2134,7 @@ static void hook_firearm_update_post(DK2ML_Regs* regs, void* user) {
     uint16_t curProjs = qty_get_projectiles(rawQty);
     int32_t newState = *(const int32_t*)((const uint8_t*)firearm + g_offEqpState);
 
-    if (newBullets < st->prevBullets) {
+    if (newBullets < st->prevBullets && is_mission_clock_started()) {
         st->hasBeenUsed = true;
     }
 
@@ -2489,6 +2625,8 @@ static const char* read_static_text_str(const void* staticText) {
     return s ? s : "";
 }
 
+static void coop_guest_apply_synced_to_client_inventory(uint32_t entityId, const CoopSyncedTrooper* cs);
+
 static int hook_open_waypoint_menu_pre(DK2ML_Regs* regs, void* user) {
     (void)user;
     if (!g_optEnabled) {
@@ -2497,8 +2635,49 @@ static int hook_open_waypoint_menu_pre(DK2ML_Regs* regs, void* user) {
         return DK2ML_CALL_ORIGINAL;
     }
     /* Exact PDB signature: void GameGUI::OpenWaypointMenu(const ActionWP_Client* wp, eOpenWaypointsType) */
-    regs->scratch[0] = DK2ML_Arg(regs, 0);
-    regs->scratch[1] = DK2ML_Arg(regs, 1);
+    void* gameGui = (void*)DK2ML_Arg(regs, 0);
+    const void* wp = (const void*)DK2ML_Arg(regs, 1);
+    regs->scratch[0] = (uint64_t)(uintptr_t)gameGui;
+    regs->scratch[1] = (uint64_t)(uintptr_t)wp;
+
+    /* Sync Human_Client::m_inventory quantities BEFORE OpenWaypointMenu calls
+     * GetUncommitedQuantityForItem so the numerator is always 100% accurate
+     * (in both Single-Player/Host and Co-op Guest)! */
+    uint32_t ownerId = 0;
+    if (wp) {
+        ownerId = *(const uint32_t*)((const uint8_t*)wp + g_offActionWpAction + g_offActionWpOwnerId);
+    }
+    if (ownerId != 0) {
+        void* gameServer = g_ppGameServer ? *g_ppGameServer : NULL;
+        if (gameServer) {
+            void* hs = pool_lookup(gameServer, ownerId, g_ppHumanServerType ? *g_ppHumanServerType : NULL);
+            if (hs && *(const int32_t*)((const uint8_t*)hs + g_offHumanServerType) == (int32_t)g_humanTypeGoodGuy) {
+                ensure_human_firearms_tracked(hs);
+                void** eqpSlots = (void**)((uint8_t*)hs + g_offHumanServerInventory + g_offInvEquipment);
+                if (eqpSlots[g_slotPrimary]) {
+                    FirearmAmmoState* st = find_firearm_state(eqpSlots[g_slotPrimary]);
+                    if (st && st->hasGl) {
+                        int32_t rq = *(const int32_t*)((const uint8_t*)st->firearm + g_offEqpQuantity);
+                        sync_human_client_slot_quantity(ownerId, (int32_t)g_slotPrimary, rq);
+                    }
+                }
+                for (int g = 0; g < 3; ++g) {
+                    int32_t slot = (int32_t)gear_slot_enum(g);
+                    if (!eqpSlots[slot]) continue;
+                    GearSlotState* gs = find_gear_state(eqpSlots[slot]);
+                    if (gs) {
+                        int32_t rq = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
+                        sync_human_client_slot_quantity(ownerId, slot, rq);
+                    }
+                }
+            }
+        } else {
+            CoopSyncedTrooper* cs = find_coop_synced(ownerId, false);
+            if (cs && cs->valid) {
+                coop_guest_apply_synced_to_client_inventory(ownerId, cs);
+            }
+        }
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -3732,11 +3911,15 @@ static void coop_tick_sync(void) {
 
             CoopSyncedTrooper* cs = find_coop_synced(id, true);
             if (!cs) continue;
-            if (!cs->guestCfgSent || cs->lastHostSendHash != h) {
+            bool clockOn = is_mission_clock_started();
+            bool needResend = !cs->guestCfgSent || cs->lastHostSendHash != h ||
+                              (!clockOn && (nowTick - cs->lastHostSendTick) >= 2000u);
+            if (needResend) {
                 cs->guestCfgSent = true;
                 cs->lastHostSendHash = h;
+                cs->lastHostSendTick = nowTick;
                 char msgC[64];
-                snprintf(msgC, sizeof(msgC), "\x01RC%u:%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", id, pm, ps, sm, ss, gl, u1, u2, sg1, sep, sf);
+                snprintf(msgC, sizeof(msgC), "\x01" "RC%u:%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", id, pm, ps, sm, ss, gl, u1, u2, sg1, sep, sf);
                 coop_queue_msg(msgC);
             }
         }
@@ -3775,9 +3958,10 @@ static void hook_net_process_command_post(DK2ML_Regs* regs, void* user) {
     uint8_t* msgs = (uint8_t*)gc + g_offGameClientChatMsgs;
     uint8_t* lastMsg = msgs + (size_t)(curNum - 1) * g_szChatMsg;
     const char* txt = (const char*)(lastMsg + g_offChatMsgTxt);
-    if (txt[0] == '\x01' && txt[1] == 'R') {
+    const char* tag = strstr(txt, "\x01" "R");
+    if (tag) {
         char copy[64];
-        strncpy(copy, txt, 63);
+        strncpy(copy, tag, 63);
         copy[63] = '\0';
         memset(lastMsg, 0, g_szChatMsg);
         *pNum = curNum - 1;
@@ -3832,6 +4016,40 @@ static void hook_human_client_on_new_state_post(DK2ML_Regs* regs, void* user) {
     }
 }
 
+/* --- Hook: Human_Server::Deploy (Immediately Apply Custom Loadouts After Equipment::New & InitBullets) --- */
+
+static int hook_human_server_deploy_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = g_optEnabled ? DK2ML_Arg(regs, 0) : 0;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_human_server_deploy_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    void* ent = (void*)(uintptr_t)regs->scratch[0];
+    if (!ent || !g_optEnabled) return;
+    if (*(const int32_t*)((const uint8_t*)ent + g_offHumanServerType) != (int32_t)g_humanTypeGoodGuy) return;
+    uint32_t id = *(const uint32_t*)((const uint8_t*)ent + g_offEntityId);
+    purge_stale_entries_for_human(ent, id);
+    ensure_human_firearms_tracked(ent);
+    const char* name = get_trooper_name_from_entity_id(id);
+    for (int i = 0; i < g_firearmCount; ++i) {
+        if (g_firearms[i].ownerId == id) {
+            g_firearms[i].hasBeenUsed = false;
+            apply_initial_reserve_to_state(&g_firearms[i], name);
+        }
+    }
+    for (int i = 0; i < g_gearItemCount; ++i) {
+        if (g_gearItems[i].ownerId == id) {
+            g_gearItems[i].hasBeenUsed = false;
+            apply_initial_gear_count(&g_gearItems[i], name);
+        }
+    }
+    refresh_human_server_mobility_and_concealment(ent);
+    CoopSyncedTrooper* cs = find_coop_synced(id, false);
+    if (cs) cs->lastHostSendHash = 0; /* force immediate Co-op Host -> Guest broadcast */
+}
+
 /* --- Hook: GameServer::OnDeployFinished (Ensure All Consumables & Reserves Survive Deploy) --- */
 
 static void hook_server_on_deploy_finished_post(DK2ML_Regs* regs, void* user) {
@@ -3848,19 +4066,24 @@ static void hook_server_on_deploy_finished_post(DK2ML_Regs* regs, void* user) {
         if (!ent) continue;
         if (entity_get_type(ent) != hType) continue;
         if (*(const int32_t*)((const uint8_t*)ent + g_offHumanServerType) != (int32_t)g_humanTypeGoodGuy) continue;
+        purge_stale_entries_for_human(ent, id);
         ensure_human_firearms_tracked(ent);
         const char* name = get_trooper_name_from_entity_id(id);
         for (int i = 0; i < g_firearmCount; ++i) {
-            if (g_firearms[i].ownerId == id && !g_firearms[i].hasBeenUsed) {
+            if (g_firearms[i].ownerId == id) {
+                g_firearms[i].hasBeenUsed = false;
                 apply_initial_reserve_to_state(&g_firearms[i], name);
             }
         }
         for (int i = 0; i < g_gearItemCount; ++i) {
-            if (g_gearItems[i].ownerId == id && !g_gearItems[i].hasBeenUsed) {
+            if (g_gearItems[i].ownerId == id) {
+                g_gearItems[i].hasBeenUsed = false;
                 apply_initial_gear_count(&g_gearItems[i], name);
             }
         }
         refresh_human_server_mobility_and_concealment(ent);
+        CoopSyncedTrooper* cs = find_coop_synced(id, false);
+        if (cs) cs->lastHostSendHash = 0;
     }
 }
 
@@ -4588,6 +4811,8 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("GameGUI::Deploy_UpdateTooltip", &g_fnDeployUpdateTooltip)) return false;
     if (!req_sym("GameGUI::UpdateEntityTooltip", &g_fnUpdateEntityTooltip)) return false;
     if (!req_sym("?OnNewStateReceived@Human_Client@@AEAAXAEBUsHumanState@@@Z", &g_fnHumanClientOnNewState)) return false;
+    if (!req_sym("Human_Client::Net_SerializeStateRead", &g_fnHumanClientNetRead)) return false;
+    if (!req_sym("Human_Server::Deploy", &g_fnHumanServerDeploy)) return false;
     if (!req_sym("GameServer::OnDeployFinished", &g_fnServerOnDeployFinished)) return false;
     if (!req_sym("?Net_ProcessCommand@GameClient@@AEAAXW4eServerCommand@@IAEBVBitPacker@@D@Z", &g_fnNetProcessCommand)) return false;
     if (!req_sym("?Execute@sAction@GUI@@QEAAXXZ", &g_fnGuiActionExecute)) return false;
@@ -4605,6 +4830,7 @@ static bool resolve_all_bindings(void) {
 
     /* Field offsets */
     if (!req_field("GameCommon", "m_entityPool", &g_offEntityPool)) return false;
+    if (!req_field("GameCommon", "m_gameTime", &g_offGameCommonTime)) return false;
     if (!req_field("Entity_Common", "m_id", &g_offEntityId)) return false;
 
     if (!req_field("Human_Server", "m_humanType", &g_offHumanServerType)) return false;
@@ -5140,6 +5366,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnDeployUpdateTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::Deploy_UpdateTooltip")) return 1;
     if (!install_hook(g_fnUpdateEntityTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::UpdateEntityTooltip")) return 1;
     if (!install_hook(g_fnHumanClientOnNewState, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::OnNewStateReceived")) return 1;
+    if (!install_hook(g_fnHumanClientNetRead, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::Net_SerializeStateRead")) return 1;
+    if (!install_hook(g_fnHumanServerDeploy, hook_human_server_deploy_pre, hook_human_server_deploy_post, "Human_Server::Deploy")) return 1;
     if (!install_hook(g_fnServerOnDeployFinished, NULL, hook_server_on_deploy_finished_post, "GameServer::OnDeployFinished")) return 1;
     if (!install_hook(g_fnNetProcessCommand, hook_net_process_command_pre, hook_net_process_command_post, "GameClient::Net_ProcessCommand")) return 1;
     if (!install_hook(g_fnGuiActionExecute, hook_gui_action_execute_pre, hook_gui_action_execute_post, "GUI::sAction::Execute")) return 1;
