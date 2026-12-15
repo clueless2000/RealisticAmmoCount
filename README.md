@@ -1,6 +1,14 @@
-# Realistic Ammo Count (v1.2.2)
+# Realistic Ammo Count (v1.2.2 Hotfix)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.2 Hotfix — What Was Fixed:**
+> - **Problem:** Customized magazine, handheld, UBGL, and support gear counts could revert to default item values once in-game due to four interacting deploy-phase issues:
+>   1. Deploy slots initialized with a placeholder/previous trooper name locked `trooperNameResolved = true` and never re-applied the real trooper's custom config when placed or edited on the Deploy screen.
+>   2. `Human_Server::Deploy` recreated `Equipment` instances (`Equipment::New` + `Firearm::InitBullets`), resetting `m_quantity` back to template defaults.
+>   3. `Human_Client::Net_SerializeStateRead` overwrote `Human_Client::m_inventory` quantities *after* `OnNewStateReceived`, causing the radial wheel (`OpenWaypointMenu`) to display default counts.
+>   4. During deploy/planning (`m_gameTime == 0`), engine resets on `+1` counts (e.g., `2 → 3` grenades) could falsely trip `hasBeenUsed = true`.
+> - **Fix:** Added `resolvedName` + `appliedCfgHash` tracking, gated `hasBeenUsed` on `GameCommon::m_gameTime > 0`, hooked `Human_Server::Deploy` and `Human_Client::Net_SerializeStateRead` (POST), pre-synced client inventory in `OpenWaypointMenu` (PRE), and hardened two-way Co-op Host ↔ Guest sync (`strstr` packet parsing + deploy-phase Guest re-sync).
 
 A native plugin (`dk2ml` API v3) for **Door Kickers 2** that replaces unlimited reserve ammo on Primary, Secondary, and Support-slot firearms (including Breaching Shotguns) with finite, per-trooper customizable magazine and shell counts, and adds customizable ammo/item counts for Underbarrel Grenade Launchers, Utility Pouches, and Support Gear — complete with live Mobility & Concealment impact, loadout preset integration, and two-way Co-op sync.
 
