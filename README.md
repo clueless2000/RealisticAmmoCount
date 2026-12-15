@@ -1,6 +1,10 @@
-# Realistic Ammo Count (v1.2.2 Hotfix v2)
+# Realistic Ammo Count (v1.2.3)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.3 — What's New:**
+> - **Blue Vector FPV Drone & Deployable Drone Support (`GEAR_DRONE`):** Fixed `BV_Drone` (and `Drone HRT` / other modded deployable drone items whose `discardWithEntityWhenEmpty` spawns a controllable `Human` entity) failing to spawn when carrying `2+` count, and added a dedicated **`1–6` Drone counter** on the Customization card, radial wheel, hover tooltips, Era/GMO presets, and two-way Co-op sync. Every non-final deploy (`N → N-1`) now spawns a real controllable drone via DK2's native `GameServer::AddDelayedEntitySpawn` (and the final deploy `1 → 0` spawns natively via `discardWithEntityWhenEmpty`), while spawned expendable drone units (`m_expendable`) and `BV_Drone_Boom` remain untouched.
+> - **Size & Runtime Optimization:** Stripped dead sections/symbols in `build.ps1` (`realistic_ammo_count.dll` reduced by ~57% to ~146 KB), re-encoded `mod_image.jpg` (~67% smaller at identical `1344×756` resolution), deduplicated source helpers, and cached negative `settings.ini` trooper lookups in memory to eliminate repeated disk reads on uncustomized troopers.
 
 > **v1.2.2 Hotfix v2 — What Was Fixed:**
 > - **Breaching Shotgun Radial Wheel & Tooltip HUD:** Breaching Shotguns (`SupportGear1–3`) now display both loaded shells and reserve shells (`cur/max [reserve]`, e.g. `3/3 [10]`) on the radial action wheel and Deployment/In-Mission hover tooltips, matching Primary/Secondary firearms.
