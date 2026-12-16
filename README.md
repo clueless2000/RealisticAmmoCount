@@ -2,6 +2,10 @@
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
 
+> **DK2 v1.15 Compatibility & Reload/Tracking Fix — What Was Updated:**
+> - **Door Kickers 2 v1.15 Support:** Updated manifest (`gameVersion="115"` / `MOD_GAME_VERSION 115u`) and added clean fallbacks for functions MSVC-inlined in DK2 v1.15 (`Firearm::CancelReload`, `Inventory_Server::GetMobilityModifiers` → `Human_Server::GetDefaultMoveSpeed`/`GetTurnSpeed`, `EquipmentHelpers::GetTotalMobilityPercent` → live `#mobility_stats` bar fallback, optional `GameGUI::Customize_OnTrooperSelected`).
+> - **Reload & Long-Session Utility Tracking Fixes (reported by `bibbetson33`):** Added `prune_dead_tracking_entries()` to purge stale firearm/gear entries across restarts and multi-mission Operations, raised table caps (`MAX_TROOPER_PROFILES=1024`, `MAX_ACTIVE_FIREARMS=256`, `MAX_ACTIVE_GEAR=512`), explicitly returned `false` (`rax=0`) when blocking `Firearm::Reload`, and hardened reload-completion detection in `Firearm::Update`.
+
 > **v1.2.3 — What's New:**
 > - **Blue Vector FPV Drone & Deployable Drone Support (`GEAR_DRONE`):** Fixed `BV_Drone` (and `Drone HRT` / other modded deployable drone items whose `discardWithEntityWhenEmpty` spawns a controllable `Human` entity) failing to spawn when carrying `2+` count, and added a dedicated **`1–6` Drone counter** on the Customization card, radial wheel, hover tooltips, Era/GMO presets, and two-way Co-op sync. Every non-final deploy (`N → N-1`) now spawns a real controllable drone via DK2's native `GameServer::AddDelayedEntitySpawn` (and the final deploy `1 → 0` spawns natively via `discardWithEntityWhenEmpty`), while spawned expendable drone units (`m_expendable`) and `BV_Drone_Boom` remain untouched.
 > - **Size & Runtime Optimization:** Stripped dead sections/symbols in `build.ps1` (`realistic_ammo_count.dll` reduced by ~57% to ~146 KB), re-encoded `mod_image.jpg` (~67% smaller at identical `1344×756` resolution), deduplicated source helpers, and cached negative `settings.ini` trooper lookups in memory to eliminate repeated disk reads on uncustomized troopers.
@@ -74,7 +78,7 @@ Monochrome black-and-white native GUI controls placed cleanly inside each eligib
 ## Requirements
 
 - [Door Kickers 2 Modloader (`dk2ml` 2.0.2+)](https://github.com/gabrweu/doorkickers-modloader)
-- Door Kickers 2 **game version 114** (all symbols, offsets, sizes, and enums are resolved dynamically from `DoorKickers2.pdb`)
+- Door Kickers 2 **game version 115** (all symbols, offsets, sizes, and enums are resolved dynamically from `DoorKickers2.pdb`)
 
 ## Installation
 
