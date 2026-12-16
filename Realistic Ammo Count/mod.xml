@@ -6,6 +6,6 @@
 	tags="Gameplay,Realism"
 	changeNotes="1.2.3: Added FPV Drone / deployable drone count (1-6) with native multi-drone spawning via GameServer::AddDelayedEntitySpawn (Blue Vector BV_Drone, FBI HRT Drone HRT, etc.), fixed Breaching Shotgun capacity (2+1 = 3/3) and radial/tooltip reserve display, and optimized DLL/thumbnail size and INI lookup performance."
 	languageMod=""
-	gameVersion="114"
+	gameVersion="115"
 	version="1.2.3"
 />
