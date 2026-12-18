@@ -1,8 +1,8 @@
-# Realistic Ammo Count (v1.2.3)
+# Realistic Ammo Count (v1.2.4)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
 
-> **v1.2.3 Hotfix (DK2 v1.15) — What Was Fixed & Added:**
+> **v1.2.4 (DK2 v1.15) — What's New:**
 > - **Customize Screen Mobility Bar Fix (v1.15):** Replaced the broken `#mobility_stats` child-walk fallback with a direct PRE-hook on `UpdateStatsBar` (triggered via `Customize_UpdateEquipmentRelatedStats`) so Mobility penalties/bonuses update live on the Loadout/Customize screen on DK2 `v1.15`. *(Note: Overt units already at `0.00` / `OVERT` base Concealment cannot go lower than `OVERT`, while covert units show live Concealment bar shifts.)*
 > - **Grenade & Explosive Mass Scaling:** Added per-type weight multipliers (`gear_item_weight_scale()`) to Mobility and Concealment calculations (both Customize preview and in-mission, plus Co-op Host → Guest sync): Mini/Micro/V40 grenades `0.65×`, Flashbangs/Smokes/Stingers `1.0×`, Lethal/Frag/Offensive/HE/Incendiary grenades `1.30×` (+30% heavier than flashbangs), Slap charges `0.75×`, and Breaching charges/C4 `1.0×`.
 > - **Blue Vector FPV Drone Multi-Spawn Fix (SP & Co-op):** Reworked multi-drone deployment to keep the server `Equipment::m_quantity` at native `1` while tracking `droneRemaining` (`1–6`) separately, intercepting `Inventory_Server::Unequip` and re-arming the slot after `Human_Server::ProcessCmdDiscardWeapon` runs. Every deploy (`N → N-1` through `1 → 0`) now triggers DK2's authentic native drone spawn, with Guest client quantity encoding matched to Host in two-way Co-op.
