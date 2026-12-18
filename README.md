@@ -1,6 +1,11 @@
-# Realistic Ammo Count (v1.2.4)
+# Realistic Ammo Count (v1.2.4-1)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.4-1 (DK2 v1.15) — What's New:**
+> - **Opt-In Hide In-Game Ammo UI Toggles (default OFF):** Added two independent checkboxes under **General** in the Modloader menu for immersive/hardcore runs (live-toggleable in both Single-Player and Co-op):
+>   - **Hide In-Game Current Mag Ammo UI:** Hides the current magazine round counter (e.g. `27/30`) on the upper-left trooper HUD, in-mission trooper hover card, and the loaded portion of the breaching shotgun radial/tooltip counter.
+>   - **Hide In-Game Reserve Mag / Ammo Pool UI:** Hides RAC's reserve `[mags]` / `(rounds)` HUD label and the `[reserve]` portion of the breaching shotgun radial/in-mission hover counters. *(Deployment screen tooltips still show full counts before mission start.)*
 
 > **v1.2.4 (DK2 v1.15) — What's New:**
 > - **Customize Screen Mobility Bar Fix (v1.15):** Replaced the broken `#mobility_stats` child-walk fallback with a direct PRE-hook on `UpdateStatsBar` (triggered via `Customize_UpdateEquipmentRelatedStats`) so Mobility penalties/bonuses update live on the Loadout/Customize screen on DK2 `v1.15`. *(Note: Overt units already at `0.00` / `OVERT` base Concealment cannot go lower than `OVERT`, while covert units show live Concealment bar shifts.)*
