@@ -47,7 +47,7 @@
 #include "dk2ml/dk2ml.h"
 
 #define MOD_NAME "Realistic Ammo Count"
-#define MOD_VERSION "1.2.4"
+#define MOD_VERSION "1.2.4-1"
 #define MOD_AUTHOR "Local"
 #define MOD_GAME_VERSION 115u
 
@@ -129,7 +129,9 @@ static int g_optDefaultPrimaryMags = 5;     /* 0..12 */
 static int g_optDefaultSecondaryMags = 3;   /* 0..8 */
 static int g_optDefaultShells = 16;         /* 0..48 */
 static int g_optShellShiftStep = 4;         /* 2..12 */
-static bool g_optShowHudReserve = true;
+static bool g_optHideHudCurrentAmmo = false; /* opt-in: hide native #Weapon/#Quantity & in-mission tooltip #InvWeapon0..1/#Quantity */
+static bool g_optHideHudReserve = false;     /* opt-in: hide RAC reserve [mags]/(rounds) HUD label */
+static bool g_hidHudCurrentAmmo = false;     /* tracks whether we hid native #Quantity so toggle OFF restores it cleanly */
 static bool g_optMobImpact = false;         /* opt-in: apply mod's mobility penalties & bonuses */
 static bool g_optConcealImpact = false;     /* opt-in: apply mod's concealment penalties & bonuses */
 
@@ -1255,7 +1257,16 @@ static void load_settings(void) {
     g_optDefaultSecondaryMags = clamp_int((int)GetPrivateProfileIntW(L"General", L"default_secondary_mags", 3, g_iniPath), 0, MAX_SECONDARY_MAGS);
     g_optDefaultShells = clamp_int((int)GetPrivateProfileIntW(L"General", L"default_shells", 16, g_iniPath), 0, MAX_RESERVE_SHELLS);
     g_optShellShiftStep = clamp_int((int)GetPrivateProfileIntW(L"General", L"shell_shift_step", 4, g_iniPath), 2, 12);
-    g_optShowHudReserve = GetPrivateProfileIntW(L"General", L"show_hud_reserve", 1, g_iniPath) != 0;
+    g_optHideHudCurrentAmmo = GetPrivateProfileIntW(L"General", L"hide_hud_current_ammo", 0, g_iniPath) != 0;
+    {
+        int hideResIni = (int)GetPrivateProfileIntW(L"General", L"hide_hud_reserve", -1, g_iniPath);
+        if (hideResIni >= 0) {
+            g_optHideHudReserve = (hideResIni != 0);
+        } else {
+            /* Migrate legacy show_hud_reserve (default 1 -> hide = false) */
+            g_optHideHudReserve = (GetPrivateProfileIntW(L"General", L"show_hud_reserve", 1, g_iniPath) == 0);
+        }
+    }
     g_optMobImpact      = GetPrivateProfileIntW(L"General", L"enable_mobility_impact", 0, g_iniPath) != 0;
     g_optConcealImpact  = GetPrivateProfileIntW(L"General", L"enable_concealment_impact", 0, g_iniPath) != 0;
     for (size_t i = 0; i < sizeof(g_floatSliders) / sizeof(g_floatSliders[0]); ++i) {
@@ -1276,7 +1287,9 @@ static void save_settings(void) {
     write_ini_int(L"default_secondary_mags", g_optDefaultSecondaryMags);
     write_ini_int(L"default_shells", g_optDefaultShells);
     write_ini_int(L"shell_shift_step", g_optShellShiftStep);
-    write_ini_int(L"show_hud_reserve", g_optShowHudReserve ? 1 : 0);
+    write_ini_int(L"hide_hud_current_ammo", g_optHideHudCurrentAmmo ? 1 : 0);
+    write_ini_int(L"hide_hud_reserve", g_optHideHudReserve ? 1 : 0);
+    write_ini_int(L"show_hud_reserve", g_optHideHudReserve ? 0 : 1);
     write_ini_int(L"enable_mobility_impact", g_optMobImpact ? 1 : 0);
     write_ini_int(L"enable_concealment_impact", g_optConcealImpact ? 1 : 0);
 
@@ -3102,6 +3115,25 @@ static void patch_waypoint_menu_button_for_item(void* const* btns, bool* btnClai
     }
 }
 
+static void format_support_ammo_counter(char* buf, size_t cap, int curL, int maxL, int dispR, bool applyHide) {
+    if (curL > maxL) curL = maxL;
+    if (applyHide && g_optEnabled) {
+        if (g_optHideHudCurrentAmmo && g_optHideHudReserve) {
+            buf[0] = '\0';
+            return;
+        }
+        if (g_optHideHudCurrentAmmo) {
+            snprintf(buf, cap, "[%d]", dispR);
+            return;
+        }
+        if (g_optHideHudReserve) {
+            snprintf(buf, cap, "%d/%d", curL, maxL);
+            return;
+        }
+    }
+    snprintf(buf, cap, "%d/%d [%d]", curL, maxL, dispR);
+}
+
 static void patch_waypoint_menu_button_for_support_firearm(void* const* btns, bool* btnClaimed, int nBtns,
                                                            int curLoaded, int maxLoaded, int dispReserve,
                                                            uint32_t ownerId) {
@@ -3120,7 +3152,7 @@ static void patch_waypoint_menu_button_for_support_firearm(void* const* btns, bo
             }
         }
         char newText[32];
-        snprintf(newText, sizeof(newText), "%d/%d [%d]", dispCur, maxLoaded, dispReserve);
+        format_support_ammo_counter(newText, sizeof(newText), dispCur, maxLoaded, dispReserve, true);
         if (strcmp(curTxt, newText) != 0) {
             g_fnStaticTextChangeText(qtyItem, newText);
             if (!g_loggedGlWheel) {
@@ -3255,15 +3287,20 @@ static void hook_open_waypoint_menu_post(DK2ML_Regs* regs, void* user) {
 typedef struct TooltipUtilEntry {
     bool isCustom;
     bool isCustomText;
+    int curLoaded;
+    int maxLoaded;
+    int dispReserve;
     int count;
-    char text[24];
 } TooltipUtilEntry;
 
 static void set_tooltip_support_text(TooltipUtilEntry* e, int curL, int maxL, int dispR) {
     if (curL > maxL) curL = maxL;
     e->isCustom = true;
     e->isCustomText = true;
-    snprintf(e->text, sizeof(e->text), "%d/%d [%d]", curL, maxL, dispR);
+    e->curLoaded = curL;
+    e->maxLoaded = maxL;
+    e->dispReserve = dispR;
+    e->count = 0;
 }
 
 static void set_tooltip_unmodified_if_consumable(TooltipUtilEntry* out, int* n, const void* tmpl) {
@@ -3490,10 +3527,23 @@ static int collect_tooltip_utility_entries(void* gameGui, const char* trooperNam
     return 0;
 }
 
-static void patch_human_tooltip_counts(void* gameGui) {
-    if (!gameGui || !g_optEnabled || !g_fnStaticTextChangeText) return;
+static void patch_human_tooltip_counts(void* gameGui, bool inMissionTooltip) {
+    if (!gameGui || !g_fnStaticTextChangeText) return;
     void* tooltip = *(void**)((uint8_t*)gameGui + g_offGameGuiHumanTooltip);
     if (!tooltip || !is_gui_item_visible(tooltip)) return;
+
+    if (inMissionTooltip) {
+        static const char* kInvWeaponNames[2] = { "#InvWeapon0", "#InvWeapon1" };
+        int showCur = (g_optEnabled && g_optHideHudCurrentAmmo) ? 0 : 1;
+        for (int w = 0; w < 2; ++w) {
+            void* invWpn = g_api->GuiFind(tooltip, kInvWeaponNames[w]);
+            if (!invWpn || !is_gui_item_visible(invWpn)) continue;
+            void* wQty = g_api->GuiFind(invWpn, "#Quantity");
+            if (wQty) g_api->GuiShow(wQty, showCur);
+        }
+    }
+
+    if (!g_optEnabled) return;
 
     void* nameItem = g_api->GuiFind(tooltip, "#Name");
     if (!nameItem) return;
@@ -3512,9 +3562,11 @@ static void patch_human_tooltip_counts(void* gameGui) {
         void* qtyItem = g_api->GuiFind(utilItem, "#Quantity");
         if (!qtyItem) continue;
 
-        char buf[24];
+        char buf[32];
         if (entries[i].isCustomText) {
-            snprintf(buf, sizeof(buf), "%s", entries[i].text);
+            format_support_ammo_counter(buf, sizeof(buf),
+                                        entries[i].curLoaded, entries[i].maxLoaded,
+                                        entries[i].dispReserve, inMissionTooltip);
         } else {
             snprintf(buf, sizeof(buf), "%d", entries[i].count);
         }
@@ -3530,16 +3582,24 @@ static void patch_human_tooltip_counts(void* gameGui) {
     }
 }
 
-static int hook_human_tooltip_pre(DK2ML_Regs* regs, void* user) {
+static int hook_deploy_tooltip_pre(DK2ML_Regs* regs, void* user) {
     (void)user;
     regs->scratch[0] = g_optEnabled ? DK2ML_Arg(regs, 0) : 0;
+    regs->scratch[1] = 0;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static int hook_entity_tooltip_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = (g_optEnabled || g_hidHudCurrentAmmo) ? DK2ML_Arg(regs, 0) : 0;
+    regs->scratch[1] = 1;
     return DK2ML_CALL_ORIGINAL;
 }
 
 static void hook_human_tooltip_post(DK2ML_Regs* regs, void* user) {
     (void)user;
     void* gameGui = (void*)(uintptr_t)regs->scratch[0];
-    if (gameGui) patch_human_tooltip_counts(gameGui);
+    if (gameGui) patch_human_tooltip_counts(gameGui, regs->scratch[1] != 0);
 }
 
 /* --- Native Black & White Loadout Widget Placement (Inside Weapon Card Bottom-Right) --- */
@@ -3904,12 +3964,15 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
     ensure_gui_widgets_bound();
     if (!g_guiAttached) return;
 
-    if (!g_optEnabled || !g_optShowHudReserve) {
+    bool hideReserve = !g_optEnabled || g_optHideHudReserve;
+    bool wantHideCurrent = g_optEnabled && g_optHideHudCurrentAmmo;
+
+    if (hideReserve) {
         for (int i = 0; i < MAX_HUD_RESERVE_SLOTS; ++i) {
             if (g_uiHudLabels[i]) g_api->GuiShow(g_uiHudLabels[i], 0);
         }
-        return;
     }
+    if (!g_optEnabled && !g_hidHudCurrentAmmo) return;
 
     void* profilesRoot = *(void**)((uint8_t*)gameGui + g_offGameGuiHudProfiles);
     void* gameServer = g_ppGameServer ? *g_ppGameServer : NULL;
@@ -3938,10 +4001,26 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
     if (count > MAX_HUD_RESERVE_SLOTS) count = MAX_HUD_RESERVE_SLOTS;
 
     int usedSlot = 0;
-    for (int i = 0; i < count && usedSlot < MAX_HUD_RESERVE_SLOTS; ++i) {
+    for (int i = 0; i < count; ++i) {
         void* profileItem = profItems[i];
         uint32_t entId = humIds[i];
         if (!profileItem || entId == 0 || !g_api->GuiIsShown(profileItem)) continue;
+
+        void* weaponPanel = g_api->GuiFind(profileItem, "#Weapon");
+        if (!weaponPanel) continue;
+
+        if (wantHideCurrent) {
+            void* qtyLabel = g_api->GuiFind(weaponPanel, "#Quantity");
+            if (qtyLabel) {
+                g_api->GuiShow(qtyLabel, 0);
+                g_hidHudCurrentAmmo = true;
+            }
+        } else if (g_hidHudCurrentAmmo) {
+            void* qtyLabel = g_api->GuiFind(weaponPanel, "#Quantity");
+            if (qtyLabel) g_api->GuiShow(qtyLabel, 1);
+        }
+
+        if (hideReserve || usedSlot >= MAX_HUD_RESERVE_SLOTS) continue;
 
         bool isCyclic = false;
         bool useSeparateMags = g_optSeparateMags;
@@ -3992,9 +4071,6 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
             }
         }
 
-        void* weaponPanel = g_api->GuiFind(profileItem, "#Weapon");
-        if (!weaponPanel) continue;
-
         void* label = g_uiHudLabels[usedSlot];
         if (!label) { usedSlot++; continue; }
 
@@ -4023,6 +4099,10 @@ static void hook_update_trooper_profiles_post(DK2ML_Regs* regs, void* user) {
             g_api->Log("HUD reserve label shown (trooper=%u, slot=%d, text='%s')", entId, dispSlot, buf);
         }
         usedSlot++;
+    }
+
+    if (!wantHideCurrent) {
+        g_hidHudCurrentAmmo = false;
     }
 
     for (int i = usedSlot; i < MAX_HUD_RESERVE_SLOTS; ++i) {
@@ -5229,6 +5309,7 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
 static void on_gui_loaded(const DK2ML_Event* ev, void* user) {
     (void)ev;
     (void)user;
+    g_hidHudCurrentAmmo = false;
     reset_gui_handles();
     ensure_gui_widgets_bound();
 }
@@ -5237,6 +5318,7 @@ static void on_state_changed(const DK2ML_Event* ev, void* user) {
     (void)user;
     if (!ev) return;
     if (ev->newState != g_gameStateRunning) {
+        g_hidHudCurrentAmmo = false;
         clear_active_firearms();
         for (int i = 0; i < MAX_HUD_RESERVE_SLOTS; ++i) {
             if (g_uiHudLabels[i]) g_api->GuiShow(g_uiHudLabels[i], 0);
@@ -5248,6 +5330,7 @@ static void on_state_changed(const DK2ML_Event* ev, void* user) {
 static void on_map_loaded(const DK2ML_Event* ev, void* user) {
     (void)ev;
     (void)user;
+    g_hidHudCurrentAmmo = false;
     clear_active_firearms();
     for (int i = 0; i < MAX_HUD_RESERVE_SLOTS; ++i) {
         if (g_uiHudLabels[i]) g_api->GuiShow(g_uiHudLabels[i], 0);
@@ -5553,7 +5636,8 @@ static bool register_options(void) {
         RAC_HDR("General"),
         RAC_BOOL("Enable Realistic Ammo Count", "Enforces finite reserve magazines/shells on Primary and Secondary firearms and customizable 40mm UBGL counts (DShK/mounted weapons excluded).", &g_optEnabled),
         RAC_BOOL("Simulated Separate Magazine Tracking", "ON (Realistic): first cycle loads initial reserve mags #1..#N in order and retains partial mags; after initial cycle, loads the fullest remaining mag. OFF (CoD Style): pooled reserve ammo.", &g_optSeparateMags),
-        RAC_BOOL("Show reserve ammo on in-mission HUD", "Displays remaining reserve magazines [mags] (or rounds/shells (N) in pooled/cyclic mode) above each trooper's ammo counter.", &g_optShowHudReserve),
+        RAC_BOOL("Hide In-Game Current Mag Ammo UI", "Opt-in (default OFF): hides the current magazine round counter (e.g. 27/30) on the upper-left trooper HUD, in-mission hover card, and breaching shotgun radial counter.", &g_optHideHudCurrentAmmo),
+        RAC_BOOL("Hide In-Game Reserve Mag / Ammo Pool UI", "Opt-in (default OFF): hides the reserve magazines [mags] / ammo pool (rounds) readout on the in-mission HUD and breaching shotgun counters.", &g_optHideHudReserve),
 
         RAC_HDR("Default Reserve Counts & Controls"),
         RAC_INT("Default Primary Reserve Mags", "Default reserve magazines carried for magazine-fed Primary weapons (0-12, in addition to 1 loaded in the gun).", &g_optDefaultPrimaryMags, 0.0f, (float)MAX_PRIMARY_MAGS, "%d mags"),
@@ -5678,8 +5762,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnUpdateTrooperProfiles, hook_update_trooper_profiles_pre, hook_update_trooper_profiles_post, "GameGUI::UpdateTrooperProfiles")) return 1;
     if (!install_hook(g_fnCustomizeOnPaste, hook_customize_on_paste_pre, hook_customize_on_paste_post, "GameGUI::Customize_OnPasteLoadout")) return 1;
     if (!install_hook(g_fnOpenWaypointMenu, hook_open_waypoint_menu_pre, hook_open_waypoint_menu_post, "GameGUI::OpenWaypointMenu")) return 1;
-    if (!install_hook(g_fnDeployUpdateTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::Deploy_UpdateTooltip")) return 1;
-    if (!install_hook(g_fnUpdateEntityTooltip, hook_human_tooltip_pre, hook_human_tooltip_post, "GameGUI::UpdateEntityTooltip")) return 1;
+    if (!install_hook(g_fnDeployUpdateTooltip, hook_deploy_tooltip_pre, hook_human_tooltip_post, "GameGUI::Deploy_UpdateTooltip")) return 1;
+    if (!install_hook(g_fnUpdateEntityTooltip, hook_entity_tooltip_pre, hook_human_tooltip_post, "GameGUI::UpdateEntityTooltip")) return 1;
     if (!install_hook(g_fnHumanClientOnNewState, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::OnNewStateReceived")) return 1;
     if (!install_hook(g_fnHumanClientNetRead, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::Net_SerializeStateRead")) return 1;
     if (!install_hook(g_fnHumanServerDeploy, hook_human_server_deploy_pre, hook_human_server_deploy_post, "Human_Server::Deploy")) return 1;
@@ -5690,7 +5774,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnGuiActionExecute, hook_gui_action_execute_pre, hook_gui_action_execute_post, "GUI::sAction::Execute")) return 1;
     if (!install_hook(g_fnRosterSave, NULL, hook_roster_save_post, "Roster::Save")) return 1;
 
-    api->Log("%s %s ready (game v%u, enabled=%d, separateMags=%d, defPri=%d, defSec=%d, defShells=%d[step=%d], mob[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], conceal[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], hud=%d)",
+    api->Log("%s %s ready (game v%u, enabled=%d, separateMags=%d, defPri=%d, defSec=%d, defShells=%d[step=%d], mob[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], conceal[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], hideCur=%d, hideRes=%d)",
              MOD_NAME, MOD_VERSION, api->GetGameVersion(),
              g_optEnabled ? 1 : 0,
              g_optSeparateMags ? 1 : 0,
@@ -5700,6 +5784,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
              g_optShellShiftStep,
              g_optMobPerPriMag, g_optMobPerSecMag, g_optMobPerShell, g_optMobPerGl,
              g_optConcealPerPriMag, g_optConcealPerSecMag, g_optConcealPerShell, g_optConcealPerGl,
-             g_optShowHudReserve ? 1 : 0);
+             g_optHideHudCurrentAmmo ? 1 : 0,
+             g_optHideHudReserve ? 1 : 0);
     return 0;
 }
