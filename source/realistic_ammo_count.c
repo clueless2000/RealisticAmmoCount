@@ -47,7 +47,7 @@
 #include "dk2ml/dk2ml.h"
 
 #define MOD_NAME "Realistic Ammo Count"
-#define MOD_VERSION "1.2.3"
+#define MOD_VERSION "1.2.4"
 #define MOD_AUTHOR "Local"
 #define MOD_GAME_VERSION 115u
 
