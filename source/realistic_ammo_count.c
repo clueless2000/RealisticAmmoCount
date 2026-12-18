@@ -109,9 +109,12 @@ typedef void (*FnHumanUpdateConcealment)(void* humanServer);
 typedef const void* (*FnObjLibGetEqpByHash)(const void* objLib, uint32_t hash);
 typedef const void* (*FnObjLibGetEqpByName)(const void* objLib, const char* name);
 typedef const void* (*FnObjLibGetEntityByName)(void* objLib, const char* name);
-typedef void (*FnAddDelayedEntitySpawn)(void* gameServer, const void* delayedSpawn);
 typedef bool (*FnCustomizeOnEvent)(void* gameGui, uint32_t eventId, const void* params);
 typedef void (*FnCustomizeOnTrooperSelected)(void* gameGui, const void* rosterTrooper);
+typedef void (*FnCustomizeUpdateEqpStats)(const void* rosterTrooper, const void* rosterSquad, const void* newInventory);
+typedef void* (*FnEquipmentNew)(const char* eqpName);
+typedef void (*FnInvEquip)(void* inv, void* eqp, int32_t slot, void* humanServer);
+typedef void (*FnHumanSetEquippedItem)(void* humanServer, int32_t slot);
 typedef const void* (*FnDeploySlotGetTrooper)(const void* deploySlot);
 typedef void (*FnNetSendChatMessage)(void* gameClient, const char* msg);
 typedef bool (*FnCanLocalClientControl)(const void* humanClient);
@@ -165,9 +168,12 @@ static FnHumanUpdateConcealment g_fnHumanUpdateConcealmentCall = NULL;
 static FnObjLibGetEqpByHash g_fnObjLibGetEqpByHash = NULL;
 static FnObjLibGetEqpByName g_fnObjLibGetEqpByName = NULL;
 static FnObjLibGetEntityByName g_fnObjLibGetEntityByName = NULL;
-static FnAddDelayedEntitySpawn g_fnAddDelayedEntitySpawn = NULL;
 static FnCustomizeOnEvent g_fnCustomizeOnEventCall = NULL;
 static FnCustomizeOnTrooperSelected g_fnCustomizeOnTrooperSelectedCall = NULL;
+static FnCustomizeUpdateEqpStats g_fnCustomizeUpdateEqpStats = NULL;
+static FnEquipmentNew g_fnEquipmentNew = NULL;
+static FnInvEquip g_fnInvEquip = NULL;
+static FnHumanSetEquippedItem g_fnHumanSetEquippedItem = NULL;
 static FnDeploySlotGetTrooper g_fnDeploySlotGetTrooper = NULL;
 static FnNetSendChatMessage g_fnNetSendChatMessage = NULL;
 static FnCanLocalClientControl g_fnCanLocalClientControl = NULL;
@@ -182,6 +188,7 @@ static void* g_fnHumanGetDefaultMoveSpeed = NULL;
 static void* g_fnHumanGetTurnSpeed = NULL;
 static void* g_fnHumanUpdateConcealment = NULL;
 static void* g_fnEqpGetTotalMobilityPct = NULL;
+static void* g_fnUpdateStatsBar = NULL;
 static void* g_fnEqpWorkOutConcealment = NULL;
 static void* g_fnUpdateTrooperProfiles = NULL;
 static void* g_fnCustomizeOnPaste = NULL;
@@ -195,6 +202,8 @@ static void* g_fnServerOnDeployFinished = NULL;
 static void* g_fnNetProcessCommand = NULL;
 static void* g_fnGuiActionExecute = NULL;
 static void* g_fnRosterSave = NULL;
+static void* g_fnProcessCmdDiscardWeapon = NULL;
+static void* g_fnInvUnequip = NULL;
 
 /* Live customization stats refresh tracking */
 static bool g_inRefreshStats = false;
@@ -205,21 +214,7 @@ static uint32_t g_mobHookCalls = 0;
 static int32_t g_offEntityPool = -1;
 static int32_t g_offGameCommonTime = -1;
 static int32_t g_offEntityId = -1;
-static int32_t g_offEntityOrigin = -1;
-static int32_t g_offEntityLeft = -1;
-static int32_t g_offEntityUp = -1;
-static int32_t g_offEntityForward = -1;
-static int32_t g_offEntTmplNameHash = -1;
-static int32_t g_offHashedStrHash = -1;
-static uint32_t g_szDelayedEntitySpawn = 0;
-static int32_t g_offDesParentId = -1;
-static int32_t g_offDesName = -1;
-static int32_t g_offDesNameHash = -1;
-static int32_t g_offDesOrigin = -1;
-static int32_t g_offDesRot = -1;
-static int32_t g_offDesScale = -1;
-static int32_t g_offDesClientOnly = -1;
-static int32_t g_offDesCanOptimize = -1;
+static int32_t g_offCmdInvItem = -1;
 static int32_t g_offHumanServerType = -1;
 static int32_t g_offHumanServerExpendable = -1;
 static int32_t g_offMobModMove = -1;
@@ -274,7 +269,6 @@ static int32_t g_offEqpTmplName = -1;
 static int32_t g_offEqpTmplCategory = -1;
 static int32_t g_offEqpTmplDiscardEntity = -1;
 static int32_t g_offEqpTmplQuantity = -1;
-static int32_t g_offEqpTmplMobMods = -1;
 static int32_t g_offHashedStrPtr = -1;
 
 static int32_t g_offModParamsList = -1;
@@ -317,10 +311,6 @@ static int32_t g_offTrooperId = -1;
 static int32_t g_offTrooperInventory = -1;
 
 static int32_t g_offGuiItemParent = -1;
-static int32_t g_offGuiItemChildren = -1;
-static int32_t g_offLLHead = -1;
-static int32_t g_offLLNext = -1;
-static int32_t g_offLLOwner = -1;
 static int32_t g_offGuiItemSize = -1;
 static int32_t g_offGuiItemLocalOrigin = -1;
 static int32_t g_offGuiItemHidden = -1;
@@ -353,6 +343,7 @@ static int64_t g_slotUtility2 = -1;
 static int64_t g_slotSupport1 = -1;
 static int64_t g_slotSupport2 = -1;
 static int64_t g_slotSupport3 = -1;
+static int64_t g_stateHolstered = 0;
 static int64_t g_stateReloading = -1;
 static int64_t g_stateReadied = -1;
 static int64_t g_stateReloadToReadied = -1;
@@ -439,6 +430,7 @@ typedef struct CustomizeGearCache {
     char name[48];
     GearItemKind kind;
     int32_t nativeCount;
+    float weightScale;
 } CustomizeGearCache;
 
 typedef struct CustomizeSupportFirearmCache {
@@ -520,10 +512,20 @@ typedef struct GearSlotState {
     int32_t nativeMax;
     int32_t customMax;
     int32_t prevQty;
+    int32_t droneRemaining;
+    int32_t droneNativeRawQty;
+    bool droneUsesProjQty;
+    char droneTmplName[64];
 } GearSlotState;
 
 static GearSlotState g_gearItems[MAX_ACTIVE_GEAR];
 static int g_gearItemCount = 0;
+
+/* Native multi-drone discard-keep guard (only used inside ProcessCmdDiscardWeapon) */
+static bool g_droneKeepActive = false;
+static void* g_droneKeepHuman = NULL;
+static GearSlotState* g_droneKeepGs = NULL;
+static bool g_droneUnequipSkipped = false;
 
 /* --- Co-op Two-Way Sync State (Host <-> Guest; completely idle in Single-Player) --- */
 #define MAX_COOP_TROOPERS 32
@@ -801,6 +803,45 @@ static float gear_conceal_per_item(GearItemKind kind) {
         case GEAR_DRONE:         return g_optConcealPerExplosive;
         default:                 return 0.0f;
     }
+}
+
+/* Per-item weight scaling for Handhelds and Explosives so heavier lethal grenades
+ * weigh ~30% more than flashbangs and lightweight mini-grenades / slap charges weigh less. */
+static float gear_item_weight_scale(const void* eqpTemplate, GearItemKind kind) {
+    if (!eqpTemplate) return 1.0f;
+    const char* name = read_hashed_str((const uint8_t*)eqpTemplate + g_offEqpTmplName);
+    if (!name || !name[0]) return 1.0f;
+
+    if (kind == GEAR_HANDHELD) {
+        if (str_contains_ci(name, "mini") || str_contains_ci(name, "micro") ||
+            str_contains_ci(name, "v40") || str_contains_ci(name, "v-40")) {
+            return 0.65f;
+        }
+        if (str_contains_ci(name, "flash") || str_contains_ci(name, "stun") ||
+            str_contains_ci(name, "bang") || str_contains_ci(name, "stinger") ||
+            str_contains_ci(name, "smoke") || str_contains_ci(name, "cs_") ||
+            str_contains_ci(name, "_cs") || str_contains_ci(name, "gas")) {
+            return 1.0f;
+        }
+        if (str_contains_ci(name, "frag") || str_contains_ci(name, "m67") ||
+            str_contains_ci(name, "f1") || str_contains_ci(name, "rgd") ||
+            str_contains_ci(name, "rgn") || str_contains_ci(name, "rgo") ||
+            str_contains_ci(name, "mk2") || str_contains_ci(name, "m26") ||
+            str_contains_ci(name, "dm51") || str_contains_ci(name, "offensive") ||
+            str_contains_ci(name, "he_") || str_contains_ci(name, "_he") ||
+            str_contains_ci(name, "thermo") || str_contains_ci(name, "molotov") ||
+            str_contains_ci(name, "incend") || str_contains_ci(name, "phosphor")) {
+            return 1.30f;
+        }
+        return 1.0f;
+    }
+
+    if (kind == GEAR_EXPLOSIVE) {
+        if (str_contains_ci(name, "slap")) return 0.75f;
+        return 1.0f;
+    }
+
+    return 1.0f;
 }
 
 static int64_t gear_slot_enum(int gearIdx) {
@@ -1275,7 +1316,8 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
                                               bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                               const GearItemKind gearKinds[3],
                                               const int gearNative[3],
-                                              const int gearCounts[3]) {
+                                              const int gearCounts[3],
+                                              const float gearWeights[3]) {
     if (!g_optEnabled || !g_optMobImpact) return 0;
     float delta = 0.0f;
     if (hasPri) {
@@ -1302,7 +1344,8 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
-                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_mob_per_item(gearKinds[i]);
+                float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
+                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_mob_per_item(gearKinds[i]) * w;
             }
         }
     }
@@ -1314,7 +1357,8 @@ static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, 
                                                    bool hasSec, bool secCyclic, int secCount, int secMagSize,
                                                    const GearItemKind gearKinds[3],
                                                    const int gearNative[3],
-                                                   const int gearCounts[3]) {
+                                                   const int gearCounts[3],
+                                                   const float gearWeights[3]) {
     if (!g_optEnabled || !g_optConcealImpact) return 0.0f;
     float delta = 0.0f;
     if (hasPri) {
@@ -1341,7 +1385,8 @@ static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, 
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
-                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_conceal_per_item(gearKinds[i]);
+                float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
+                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_conceal_per_item(gearKinds[i]) * w;
             }
         }
     }
@@ -1608,6 +1653,9 @@ static GearSlotState* find_gear_state(const void* equipment) {
 
 static int gear_read_cur_count(const GearSlotState* gs) {
     if (!gs || !gs->equipment) return 0;
+    if (gs->kind == GEAR_DRONE) {
+        return (gs->droneRemaining > 0) ? gs->droneRemaining : 0;
+    }
     int32_t rawQty = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
     if (gear_uses_proj_qty(gs->kind)) {
         return (int)qty_get_projectiles(rawQty);
@@ -1615,62 +1663,11 @@ static int gear_read_cur_count(const GearSlotState* gs) {
     return (int)rawQty;
 }
 
-static void spawn_drone_entity_for_human(void* humanServer, void* equipment) {
-    if (!humanServer || !equipment || !g_fnAddDelayedEntitySpawn || !g_ppGameServer || !*g_ppGameServer) return;
-    if (g_szDelayedEntitySpawn == 0 || g_szDelayedEntitySpawn > 512) return;
-    if (g_offEntityOrigin < 0 || g_offEntityLeft < 0 || g_offEntityUp < 0 || g_offEntityForward < 0 ||
-        g_offDesParentId < 0 || g_offDesName < 0 || g_offDesNameHash < 0 || g_offDesOrigin < 0 ||
-        g_offDesRot < 0 || g_offDesScale < 0 || g_offDesClientOnly < 0 || g_offDesCanOptimize < 0) return;
-    const void* tmpl = *(const void* const*)((const uint8_t*)equipment + g_offEqpTemplate);
-    if (!tmpl || g_offEqpTmplDiscardEntity < 0) return;
-    const char* discardName = *(const char* const*)((const uint8_t*)tmpl + g_offEqpTmplDiscardEntity);
-    if (!discardName || !discardName[0]) return;
-
-    uint8_t buf[512];
-    memset(buf, 0, sizeof(buf));
-
-    uint32_t ownerId = *(const uint32_t*)((const uint8_t*)humanServer + g_offEntityId);
-    *(uint32_t*)(buf + g_offDesParentId) = ownerId;
-
-    char* nameDst = (char*)(buf + g_offDesName);
-    strncpy(nameDst, discardName, 63);
-    nameDst[63] = '\0';
-
-    if (g_fnObjLibGetEntityByName && g_ppObjectLibrary && *g_ppObjectLibrary &&
-        g_offEntTmplNameHash >= 0 && g_offHashedStrHash >= 0) {
-        const void* entTmpl = g_fnObjLibGetEntityByName(*g_ppObjectLibrary, discardName);
-        if (entTmpl) {
-            uint32_t nh = *(const uint32_t*)((const uint8_t*)entTmpl + g_offEntTmplNameHash + g_offHashedStrHash);
-            *(uint32_t*)(buf + g_offDesNameHash) = nh;
-        }
-    }
-
-    const float* hOrig = (const float*)((const uint8_t*)humanServer + g_offEntityOrigin);
-    const float* hLeft = (const float*)((const uint8_t*)humanServer + g_offEntityLeft);
-    const float* hUp   = (const float*)((const uint8_t*)humanServer + g_offEntityUp);
-    const float* hFwd  = (const float*)((const uint8_t*)humanServer + g_offEntityForward);
-
-    float* outOrig = (float*)(buf + g_offDesOrigin);
-    outOrig[0] = hOrig[0] + hFwd[0] * 0.35f;
-    outOrig[1] = hOrig[1] + hFwd[1] * 0.35f;
-    outOrig[2] = hOrig[2];
-
-    float* outRot = (float*)(buf + g_offDesRot);
-    float l2 = hLeft[0] * hLeft[0] + hLeft[1] * hLeft[1] + hLeft[2] * hLeft[2];
-    if (l2 > 0.25f) {
-        memcpy(outRot + 0, hLeft, 12);
-        memcpy(outRot + 3, hUp,   12);
-        memcpy(outRot + 6, hFwd,  12);
-    } else {
-        outRot[0] = 1.0f; outRot[4] = 1.0f; outRot[8] = 1.0f;
-    }
-
-    *(float*)(buf + g_offDesScale) = 1.0f;
-    *(uint8_t*)(buf + g_offDesClientOnly) = 0;
-    *(uint8_t*)(buf + g_offDesCanOptimize) = 0;
-
-    g_fnAddDelayedEntitySpawn(*g_ppGameServer, buf);
-    g_api->Log("Spawned extra deployable drone '%s' for trooper %u", discardName, ownerId);
+static void sync_drone_client_qty(const GearSlotState* gs) {
+    if (!gs || gs->kind != GEAR_DRONE) return;
+    int rem = (gs->droneRemaining > 0) ? gs->droneRemaining : 0;
+    int32_t clientRaw = gs->droneUsesProjQty ? qty_pack(0, (uint16_t)rem) : (int32_t)rem;
+    sync_human_client_slot_quantity(gs->ownerId, gs->slot, clientRaw);
 }
 
 static void apply_initial_gear_count(GearSlotState* gs, const char* trooperName) {
@@ -1685,6 +1682,12 @@ static void apply_initial_gear_count(GearSlotState* gs, const char* trooperName)
     int customTotal = get_effective_gear_total(gs->ownerId, trooperName, gs->gearIdx, gs->kind, gs->nativeMax);
     gs->customMax = customTotal;
     gs->prevQty = customTotal;
+    if (gs->kind == GEAR_DRONE) {
+        gs->droneRemaining = customTotal;
+        *(int32_t*)((uint8_t*)gs->equipment + g_offEqpQuantity) = gs->droneNativeRawQty;
+        sync_drone_client_qty(gs);
+        return;
+    }
     int32_t* pQty = (int32_t*)((uint8_t*)gs->equipment + g_offEqpQuantity);
     if (gear_uses_proj_qty(gs->kind)) {
         *(uint16_t*)((uint8_t*)gs->equipment + g_offFirearmMagSizeProj) = (uint16_t)customTotal;
@@ -1777,6 +1780,10 @@ static void clear_active_firearms(void) {
     g_firearmCount = 0;
     memset(g_gearItems, 0, sizeof(g_gearItems));
     g_gearItemCount = 0;
+    g_droneKeepActive = false;
+    g_droneKeepHuman = NULL;
+    g_droneKeepGs = NULL;
+    g_droneUnequipSkipped = false;
     memset(g_coopRemoteCfgs, 0, sizeof(g_coopRemoteCfgs));
     g_coopRemoteCfgCount = 0;
     memset(g_coopSynced, 0, sizeof(g_coopSynced));
@@ -1959,6 +1966,27 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
         if (!clockRunning) {
             existing->hasBeenUsed = false;
         }
+        if (existing->kind == GEAR_DRONE) {
+            const char* name = get_trooper_name_from_entity_id(ownerId);
+            bool nameChanged = (name[0] != '\0') &&
+                               (!existing->trooperNameResolved || _stricmp(existing->resolvedName, name) != 0);
+            uint32_t curHash = compute_effective_cfg_hash(ownerId, name);
+            bool cfgChanged = (curHash != existing->appliedCfgHash);
+            if (!existing->hasBeenUsed && (nameChanged || cfgChanged)) {
+                apply_initial_gear_count(existing, name);
+                refresh_human_server_mobility_and_concealment(humanServer);
+                return existing;
+            }
+            if (!clockRunning) {
+                existing->droneRemaining = existing->customMax;
+                existing->prevQty = existing->customMax;
+                if (*(const int32_t*)((const uint8_t*)existing->equipment + g_offEqpQuantity) != existing->droneNativeRawQty) {
+                    *(int32_t*)((uint8_t*)existing->equipment + g_offEqpQuantity) = existing->droneNativeRawQty;
+                }
+            }
+            sync_drone_client_qty(existing);
+            return existing;
+        }
         int cur = gear_read_cur_count(existing);
         if (!existing->hasBeenUsed) {
             const char* name = get_trooper_name_from_entity_id(ownerId);
@@ -1996,17 +2024,6 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
                 }
             }
         }
-        /* For multi-drone items (BV_Drone / Drone HRT), DK2 only spawns discardWithEntityWhenEmpty
-         * when quantity reaches 0. When carrying > 1 drone, spawn a drone via native AddDelayedEntitySpawn
-         * on every non-final deploy (cur < prevQty && cur > 0); the final deploy (1 -> 0) spawns natively! */
-        if (clockRunning && existing->kind == GEAR_DRONE && cur < existing->prevQty && cur > 0) {
-            existing->hasBeenUsed = true;
-            int spent = existing->prevQty - cur;
-            if (spent > 4) spent = 4;
-            for (int d = 0; d < spent; ++d) {
-                spawn_drone_entity_for_human(humanServer, existing->equipment);
-            }
-        }
         existing->prevQty = cur;
         /* Always mirror live server quantity to Human_Client::m_inventory[slot].quantity
          * so radial wheel, tooltips, and GetUncommitedQuantityForItem stay 100% synced! */
@@ -2033,6 +2050,18 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
     gs->kind = kind;
     gs->nativeMax = nativeMax;
     gs->customMax = nativeMax;
+    if (kind == GEAR_DRONE) {
+        int32_t rq = *(const int32_t*)((const uint8_t*)equipment + g_offEqpQuantity);
+        gs->droneUsesProjQty = (qty_get_projectiles(rq) > 0) ||
+                               (*(const uint16_t*)((const uint8_t*)equipment + g_offFirearmMagSizeProj) > 0) ||
+                               (template_get_gl_size(tmpl) > 0);
+        gs->droneNativeRawQty = (rq != 0) ? rq : (gs->droneUsesProjQty ? qty_pack(0, 1) : 1);
+        const char* tName = read_hashed_str((const uint8_t*)tmpl + g_offEqpTmplName);
+        if (tName && tName[0]) {
+            strncpy(gs->droneTmplName, tName, sizeof(gs->droneTmplName) - 1);
+            gs->droneTmplName[sizeof(gs->droneTmplName) - 1] = '\0';
+        }
+    }
 
     const char* trooperName = get_trooper_name_from_entity_id(ownerId);
     apply_initial_gear_count(gs, trooperName);
@@ -2210,6 +2239,7 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     GearItemKind gearKinds[3] = {GEAR_NONE, GEAR_NONE, GEAR_NONE};
     int gearNative[3] = {0, 0, 0};
     int gearCounts[3] = {0, 0, 0};
+    float gearWeights[3] = {1.0f, 1.0f, 1.0f};
     for (int g = 0; g < 3; ++g) {
         void* eqp = eqpSlots[gear_slot_enum(g)];
         if (!eqp) continue;
@@ -2220,6 +2250,7 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
             gearKinds[g] = k;
             gearNative[g] = nat;
             gearCounts[g] = get_effective_gear_total(hid, name, g, k, nat);
+            gearWeights[g] = gear_item_weight_scale(tmpl, k);
         }
     }
 
@@ -2246,10 +2277,10 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts) + extraMob;
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts) + extraConceal;
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraConceal;
     }
 }
 
@@ -2652,6 +2683,7 @@ static void update_customize_weapon_cache(const void* rosterTrooper) {
         int32_t nat = 0;
         g_custCache.gear[g].kind = classify_gear_template(gt, &nat);
         g_custCache.gear[g].nativeCount = nat;
+        g_custCache.gear[g].weightScale = gear_item_weight_scale(gt, g_custCache.gear[g].kind);
     }
     for (int s = 0; s < 3; ++s) {
         g_custCache.supGun[s].hash = supHashes[s];
@@ -2702,11 +2734,13 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
     GearItemKind gearKinds[3] = {GEAR_NONE, GEAR_NONE, GEAR_NONE};
     int gearNative[3] = {0, 0, 0};
     int gearCounts[3] = {0, 0, 0};
+    float gearWeights[3] = {1.0f, 1.0f, 1.0f};
     for (int g = 0; g < 3; ++g) {
         if (g_custCache.gear[g].kind != GEAR_NONE && g_custCache.gear[g].nativeCount > 0) {
             gearKinds[g] = g_custCache.gear[g].kind;
             gearNative[g] = g_custCache.gear[g].nativeCount;
             gearCounts[g] = get_trooper_gear_total_count(name, g, gearKinds[g], gearNative[g]);
+            gearWeights[g] = g_custCache.gear[g].weightScale;
         }
     }
 
@@ -2728,10 +2762,10 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts) + extraMob;
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts) + extraConceal;
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraConceal;
     }
 }
 
@@ -2769,6 +2803,44 @@ static void hook_eqp_get_total_mobility_post(DK2ML_Regs* regs, void* user) {
     }
 }
 
+/* v1.15 fallback when EquipmentHelpers::GetTotalMobilityPercent is inlined:
+ * hook UpdateStatsBar(GUI::Item* pBarsParent, int currentPercent, int newPercent, bool bMin1Bar) */
+static int hook_update_stats_bar_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    if (!g_optEnabled) return DK2ML_CALL_ORIGINAL;
+    void* pBarsParent = (void*)DK2ML_Arg(regs, 0);
+    if (!pBarsParent) return DK2ML_CALL_ORIGINAL;
+    void* tr = get_active_customize_trooper();
+    if (!tr) return DK2ML_CALL_ORIGINAL;
+    void* gameGui = g_ppGameGUI ? *g_ppGameGUI : NULL;
+    void* custScreen = gameGui ? *(void**)((uint8_t*)gameGui + g_offGameGuiCustScreen) : NULL;
+    if (!custScreen) return DK2ML_CALL_ORIGINAL;
+    void* mobStats = g_api->GuiFind(custScreen, "#mobility_stats");
+    if (pBarsParent != mobStats) return DK2ML_CALL_ORIGINAL;
+
+    g_mobHookCalls++;
+    int mobDelta = 0;
+    compute_customize_trooper_deltas(tr, &mobDelta, NULL);
+
+    int32_t curPct = (int32_t)(regs->rdx & 0xFFFFFFFFu);
+    int32_t newPct = (int32_t)(regs->r8 & 0xFFFFFFFFu);
+    if (!g_loggedCustMob) {
+        g_loggedCustMob = true;
+        g_api->Log("Customize UpdateStatsBar(#mobility_stats) observed (cur=%d%%, new=%d%%, delta=%+d%%)", curPct, newPct, mobDelta);
+    }
+    if (mobDelta != 0) {
+        int32_t adjCur = clamp_int(curPct + mobDelta, 1, 200);
+        int32_t adjNew = clamp_int(newPct + mobDelta, 1, 200);
+        regs->rdx = (uint64_t)(uint32_t)adjCur;
+        regs->r8  = (uint64_t)(uint32_t)adjNew;
+        if (!g_loggedCustMobApplied) {
+            g_loggedCustMobApplied = true;
+            g_api->Log("Customize Mobility bar updated via UpdateStatsBar: %d%% -> %d%% (delta=%+d%%)", curPct, adjCur, mobDelta);
+        }
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
 static int hook_eqp_workout_concealment_pre(DK2ML_Regs* regs, void* user) {
     (void)user;
     regs->scratch[0] = g_optEnabled ? (uint64_t)(uintptr_t)get_active_customize_trooper() : 0;
@@ -2802,6 +2874,8 @@ static void hook_eqp_workout_concealment_post(DK2ML_Regs* regs, void* user) {
     }
 }
 
+static void* find_squad_for_trooper(const void* rosterTrooper);
+
 static void trigger_customize_stats_refresh(const void* rosterTrooper) {
     if (g_inRefreshStats) return;
     void* gameGui = g_ppGameGUI ? *g_ppGameGUI : NULL;
@@ -2815,69 +2889,24 @@ static void trigger_customize_stats_refresh(const void* rosterTrooper) {
         g_fnCustomizeOnEventCall(gameGui, (uint32_t)g_guiEvHoverListEnd, zeroParams);
     }
 
-    bool usedFallback = false;
-    if (g_mobHookCalls == before && g_fnCustomizeOnTrooperSelectedCall && rosterTrooper) {
-        g_fnCustomizeOnTrooperSelectedCall(gameGui, rosterTrooper);
-        usedFallback = true;
+    const char* method = "Customize_OnEvent(HOVER_END)";
+    if (g_mobHookCalls == before && rosterTrooper) {
+        if (g_fnCustomizeUpdateEqpStats) {
+            g_fnCustomizeUpdateEqpStats(rosterTrooper, find_squad_for_trooper(rosterTrooper), NULL);
+            method = "Customize_UpdateEquipmentRelatedStats";
+        } else if (g_fnCustomizeOnTrooperSelectedCall) {
+            g_fnCustomizeOnTrooperSelectedCall(gameGui, rosterTrooper);
+            method = "Customize_OnTrooperSelected";
+        }
     }
 
     if (!g_loggedStatsRefreshMethod) {
         g_loggedStatsRefreshMethod = true;
         g_api->Log("Live stats refresh triggered (method=%s, mobCallsDelta=%u)",
-                   usedFallback ? "Customize_OnTrooperSelected" : "Customize_OnEvent(HOVER_END)",
-                   g_mobHookCalls - before);
+                   method, g_mobHookCalls - before);
     }
 
     g_inRefreshStats = false;
-}
-
-static void update_customize_mobility_bar_fallback(const void* rosterTrooper) {
-    if (g_fnEqpGetTotalMobilityPct || !g_optEnabled || !rosterTrooper) return;
-    if (g_offEqpTmplMobMods < 0 || g_offGuiItemChildren < 0 ||
-        g_offLLHead < 0 || g_offLLNext < 0 || g_offLLOwner < 0) return;
-
-    void* gameGui = g_ppGameGUI ? *g_ppGameGUI : NULL;
-    void* custScreen = gameGui ? *(void**)((uint8_t*)gameGui + g_offGameGuiCustScreen) : NULL;
-    if (!custScreen) return;
-
-    void* mobStats = g_api->GuiFind(custScreen, "#mobility_stats");
-    if (!mobStats) return;
-
-    int vanillaPct = 100;
-    const uint8_t* invBase = (const uint8_t*)rosterTrooper + g_offTrooperInventory;
-    for (int slot = 0; slot < 27; ++slot) {
-        const uint8_t* ent = invBase + (size_t)slot * g_szStaticStr48;
-        const char* name = (const char*)(ent + g_offStaticStr48Buf);
-        uint32_t hash = *(const uint32_t*)(ent + g_offStaticStr48Hash);
-        const void* tmpl = lookup_equipment_template(hash, name);
-        if (tmpl) {
-            vanillaPct += *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplMobMods + g_offMobModMove);
-        }
-    }
-
-    int mobDelta = 0;
-    compute_customize_trooper_deltas(rosterTrooper, &mobDelta, NULL);
-    int adjPct = clamp_int(vanillaPct + mobDelta, 1, 200);
-    int targetPips = clamp_int((adjPct + 5) / 10, 0, 10);
-
-    void* tElem = g_api->GuiFind(mobStats, "#bar_element");
-    void* tLess = g_api->GuiFind(mobStats, "#bar_less");
-    void* tMore = g_api->GuiFind(mobStats, "#bar_more");
-
-    uint8_t* listAddr = (uint8_t*)mobStats + g_offGuiItemChildren;
-    void* head = *(void**)(listAddr + g_offLLHead);
-    void* node = head;
-    int pipIdx = 0;
-    for (int iter = 0; node && iter < 64; ++iter) {
-        if (iter > 0 && node == head) break;
-        if (node == (void*)listAddr) break;
-        void* owner = *(void**)((uint8_t*)node + g_offLLOwner);
-        if (owner && owner != mobStats && owner != tElem && owner != tLess && owner != tMore) {
-            *(uint8_t*)((uint8_t*)owner + g_offGuiItemHidden) = (pipIdx < targetPips) ? 0u : 1u;
-            pipIdx++;
-        }
-        node = *(void**)((uint8_t*)node + g_offLLNext);
-    }
 }
 
 static int hook_customize_on_paste_pre(DK2ML_Regs* regs, void* user) {
@@ -2946,8 +2975,12 @@ static void sync_human_server_inventory_to_client(void* hs, uint32_t ownerId) {
         if (!eqpSlots[slot]) continue;
         GearSlotState* gs = find_gear_state(eqpSlots[slot]);
         if (gs) {
-            int32_t rq = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
-            sync_human_client_slot_quantity(ownerId, slot, rq);
+            if (gs->kind == GEAR_DRONE) {
+                sync_drone_client_qty(gs);
+            } else {
+                int32_t rq = *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity);
+                sync_human_client_slot_quantity(ownerId, slot, rq);
+            }
         }
     }
     for (int s = 0; s < 3; ++s) {
@@ -4095,7 +4128,10 @@ static void coop_guest_apply_synced_to_client_inventory(uint32_t entityId, const
         if (!tmpl) continue;
         GearItemKind k = classify_gear_template(tmpl, NULL);
         int32_t* pQty = (int32_t*)(ge + g_offEqpClientQty);
-        if (gear_uses_proj_qty(k)) {
+        if (k == GEAR_DRONE) {
+            bool usesProj = (qty_get_projectiles(*pQty) > 0) || (template_get_gl_size(tmpl) > 0);
+            *pQty = usesProj ? qty_pack(0, (uint16_t)cs->gearCur[g]) : cs->gearCur[g];
+        } else if (gear_uses_proj_qty(k)) {
             *pQty = qty_pack(qty_get_bullets(*pQty), (uint16_t)cs->gearCur[g]);
         } else if (k != GEAR_NONE) {
             *pQty = cs->gearCur[g];
@@ -4480,6 +4516,112 @@ static void hook_server_on_deploy_finished_post(DK2ML_Regs* regs, void* user) {
         void* ent = pool[id];
         if (!ent || entity_get_type(ent) != hType || !is_human_server_tracked_trooper(ent)) continue;
         reapply_human_loadout_on_deploy(ent, id);
+    }
+}
+
+/* --- Hooks: Native Multi-Drone Deployment (ProcessCmdDiscardWeapon + Inventory_Server::Unequip) --- */
+
+static int hook_process_cmd_discard_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
+    g_droneKeepActive = false;
+    g_droneKeepHuman = NULL;
+    g_droneKeepGs = NULL;
+    g_droneUnequipSkipped = false;
+    if (!g_optEnabled) return DK2ML_CALL_ORIGINAL;
+
+    void* human = (void*)DK2ML_Arg(regs, 0);
+    const uint8_t* cmd = (const uint8_t*)DK2ML_Arg(regs, 1);
+    if (!human || !cmd || !is_human_server_tracked_trooper(human)) return DK2ML_CALL_ORIGINAL;
+
+    uint32_t hid = *(const uint32_t*)((const uint8_t*)human + g_offEntityId);
+    int32_t cmdSlot = (g_offCmdInvItem >= 0) ? *(const int32_t*)(cmd + g_offCmdInvItem) : -1;
+    void* eqpCur = *(void**)((uint8_t*)human + g_offHumanServerEquipped);
+
+    GearSlotState* found = NULL;
+    for (int i = 0; i < g_gearItemCount; ++i) {
+        GearSlotState* gs = &g_gearItems[i];
+        if (gs->ownerId == hid && gs->kind == GEAR_DRONE &&
+            (gs->slot == cmdSlot || (eqpCur && gs->equipment == eqpCur))) {
+            found = gs;
+            break;
+        }
+    }
+    if (!found || found->droneRemaining <= 0) return DK2ML_CALL_ORIGINAL;
+
+    regs->scratch[0] = (uint64_t)(uintptr_t)human;
+    regs->scratch[1] = (uint64_t)(uintptr_t)found;
+    if (found->droneRemaining > 1) {
+        g_droneKeepActive = true;
+        g_droneKeepHuman = human;
+        g_droneKeepGs = found;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static int hook_inv_unequip_pre(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    if (!g_droneKeepActive || !g_droneKeepHuman || !g_droneKeepGs) return DK2ML_CALL_ORIGINAL;
+    void* inv = (void*)DK2ML_Arg(regs, 0);
+    int32_t slot = (int32_t)(DK2ML_Arg(regs, 1) & 0xFFFFFFFFu);
+    if (((uint8_t*)inv - g_offHumanServerInventory) == (uint8_t*)g_droneKeepHuman &&
+        slot == g_droneKeepGs->slot) {
+        g_droneUnequipSkipped = true;
+        return DK2ML_SKIP_ORIGINAL;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_process_cmd_discard_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    void* human = (void*)(uintptr_t)regs->scratch[0];
+    GearSlotState* gs = (GearSlotState*)(uintptr_t)regs->scratch[1];
+    bool skipped = g_droneUnequipSkipped;
+    bool cmdDone = (regs->rax & 0xFFu) != 0;
+
+    g_droneKeepActive = false;
+    g_droneKeepHuman = NULL;
+    g_droneKeepGs = NULL;
+    g_droneUnequipSkipped = false;
+
+    if (!human || !gs || gs->kind != GEAR_DRONE) return;
+
+    void** eqpSlots = (void**)((uint8_t*)human + g_offHumanServerInventory + g_offInvEquipment);
+    int32_t srvQty = gs->equipment ? *(const int32_t*)((const uint8_t*)gs->equipment + g_offEqpQuantity) : 0;
+    bool depleted = skipped || (eqpSlots[gs->slot] == NULL) || (cmdDone && srvQty == 0);
+    if (!depleted) return;
+
+    if (gs->droneRemaining > 1) {
+        gs->droneRemaining--;
+        gs->prevQty = gs->droneRemaining;
+        gs->hasBeenUsed = true;
+
+        if (eqpSlots[gs->slot] == NULL && g_fnEquipmentNew && g_fnInvEquip && gs->droneTmplName[0]) {
+            void* fresh = g_fnEquipmentNew(gs->droneTmplName);
+            if (fresh) {
+                g_fnInvEquip((uint8_t*)human + g_offHumanServerInventory, fresh, gs->slot, human);
+                gs->equipment = fresh;
+            }
+        }
+        if (eqpSlots[gs->slot] != NULL) {
+            gs->equipment = eqpSlots[gs->slot];
+            *(int32_t*)((uint8_t*)gs->equipment + g_offEqpQuantity) = gs->droneNativeRawQty;
+            *(int32_t*)((uint8_t*)gs->equipment + g_offEqpState) = (int32_t)g_stateHolstered;
+            *(int32_t*)((uint8_t*)gs->equipment + g_offEqpStateNext) = (int32_t)g_stateHolstered;
+            *(int32_t*)((uint8_t*)gs->equipment + g_offEqpStateTimer) = 0;
+            if (*(void**)((uint8_t*)human + g_offHumanServerEquipped) == gs->equipment && g_fnHumanSetEquippedItem) {
+                g_fnHumanSetEquippedItem(human, (int32_t)g_slotPrimary);
+            }
+        }
+        sync_drone_client_qty(gs);
+        g_api->Log("Native drone deployed for trooper %u (%d/%d drones remaining)",
+                   gs->ownerId, gs->droneRemaining, gs->customMax);
+    } else if (gs->droneRemaining == 1) {
+        gs->droneRemaining = 0;
+        gs->prevQty = 0;
+        gs->hasBeenUsed = true;
+        sync_drone_client_qty(gs);
     }
 }
 
@@ -5080,7 +5222,6 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     }
 
     refresh_loadout_value_texts(tr);
-    update_customize_mobility_bar_fallback(tr);
 }
 
 /* --- Loader Lifecycle Events --- */
@@ -5182,13 +5323,18 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("?GetEquipment@ObjectLibrary@@QEBAPEBVEquipment_Template@@PEBD@Z", &tmp)) return false;
     g_fnObjLibGetEqpByName = (FnObjLibGetEqpByName)tmp;
     g_fnObjLibGetEntityByName = (FnObjLibGetEntityByName)g_api->ResolveSymbol("?GetEntity@ObjectLibrary@@QEAAPEBVEntity_Template@@PEBD@Z");
-    g_fnAddDelayedEntitySpawn = (FnAddDelayedEntitySpawn)g_api->ResolveSymbol("?AddDelayedEntitySpawn@GameServer@@QEAAXAEBUsDelayedEntitySpawn@@@Z");
+    g_fnEquipmentNew = (FnEquipmentNew)g_api->ResolveSymbol("?New@Equipment@@SAPEAV1@PEBD@Z");
+    g_fnInvEquip = (FnInvEquip)g_api->ResolveSymbol("?Equip@Inventory_Server@@QEAAXPEAVEquipment@@W4eType@Inventory@@PEAVHuman_Server@@@Z");
+    g_fnInvUnequip = g_api->ResolveSymbol("?Unequip@Inventory_Server@@QEAAXW4eType@Inventory@@@Z");
+    g_fnHumanSetEquippedItem = (FnHumanSetEquippedItem)g_api->ResolveSymbol("?SetEquippedItem@Human_Server@@AEAAXW4eType@Inventory@@@Z");
+    g_fnProcessCmdDiscardWeapon = g_api->ResolveSymbol("Human_Server::ProcessCmdDiscardWeapon");
     if (!req_sym("?Net_SendChatMessage@GameClient@@AEAAXPEBD@Z", &tmp)) return false;
     g_fnNetSendChatMessage = (FnNetSendChatMessage)tmp;
     if (!req_sym("Human_Client::Net_CanLocalClientControl", &tmp)) return false;
     g_fnCanLocalClientControl = (FnCanLocalClientControl)tmp;
     if (!req_sym("?Customize_OnEvent@GameGUI@@AEAA_NIPEBUsEventParams@GUI@@@Z", &tmp)) return false;
     g_fnCustomizeOnEventCall = (FnCustomizeOnEvent)tmp;
+    g_fnCustomizeUpdateEqpStats = (FnCustomizeUpdateEqpStats)g_api->ResolveSymbol("Customize_UpdateEquipmentRelatedStats");
     g_fnCustomizeOnTrooperSelectedCall = (FnCustomizeOnTrooperSelected)g_api->ResolveSymbol("?Customize_OnTrooperSelected@GameGUI@@AEAAXPEBUTrooper@Roster@@@Z");
     if (!req_sym("?GetTrooper@sDeploySlot@GameGUI@@QEBAPEBUTrooper@Roster@@XZ", &tmp)) return false;
     g_fnDeploySlotGetTrooper = (FnDeploySlotGetTrooper)tmp;
@@ -5208,6 +5354,11 @@ static bool resolve_all_bindings(void) {
     if (!req_sym("Human_Server::UpdateConcealmentFactor", &g_fnHumanUpdateConcealment)) return false;
     g_fnHumanUpdateConcealmentCall = (FnHumanUpdateConcealment)g_fnHumanUpdateConcealment;
     g_fnEqpGetTotalMobilityPct = g_api->ResolveSymbol("EquipmentHelpers::GetTotalMobilityPercent");
+    g_fnUpdateStatsBar = g_api->ResolveSymbol("UpdateStatsBar");
+    if (!g_fnEqpGetTotalMobilityPct && !g_fnUpdateStatsBar) {
+        g_api->Log("missing symbol: EquipmentHelpers::GetTotalMobilityPercent and UpdateStatsBar fallback");
+        return false;
+    }
     if (!req_sym("EquipmentHelpers::WorkOutConcealmentFactor", &g_fnEqpWorkOutConcealment)) return false;
     if (!req_sym("GameGUI::UpdateTrooperProfiles", &g_fnUpdateTrooperProfiles)) return false;
     if (!req_sym("GameGUI::Customize_OnPasteLoadout", &g_fnCustomizeOnPaste)) return false;
@@ -5230,26 +5381,12 @@ static bool resolve_all_bindings(void) {
     if (!req_size("GameClient::MultiplayerChatMsg", &g_szChatMsg)) return false;
     if (!req_size("sClient", &g_szServerClient)) return false;
     if (!req_size("Roster::Trooper", &g_szRosterTrooper)) return false;
-    g_szDelayedEntitySpawn = g_api->GetTypeSize("sDelayedEntitySpawn");
 
     /* Field offsets */
     if (!req_field("GameCommon", "m_entityPool", &g_offEntityPool)) return false;
     if (!req_field("GameCommon", "m_gameTime", &g_offGameCommonTime)) return false;
     if (!req_field("Entity_Common", "m_id", &g_offEntityId)) return false;
-    g_offEntityOrigin  = g_api->GetFieldOffset("Entity_Common", "m_origin");
-    g_offEntityLeft    = g_api->GetFieldOffset("Entity_Common", "m_left");
-    g_offEntityUp      = g_api->GetFieldOffset("Entity_Common", "m_up");
-    g_offEntityForward = g_api->GetFieldOffset("Entity_Common", "m_forward");
-    g_offEntTmplNameHash = g_api->GetFieldOffset("Entity_Template", "nameHash");
-    g_offHashedStrHash   = g_api->GetFieldOffset("HashedString", "m_hash");
-    g_offDesParentId     = g_api->GetFieldOffset("sDelayedEntitySpawn", "parentId");
-    g_offDesName         = g_api->GetFieldOffset("sDelayedEntitySpawn", "name");
-    g_offDesNameHash     = g_api->GetFieldOffset("sDelayedEntitySpawn", "nameHash");
-    g_offDesOrigin       = g_api->GetFieldOffset("sDelayedEntitySpawn", "origin");
-    g_offDesRot          = g_api->GetFieldOffset("sDelayedEntitySpawn", "rot");
-    g_offDesScale        = g_api->GetFieldOffset("sDelayedEntitySpawn", "scale");
-    g_offDesClientOnly   = g_api->GetFieldOffset("sDelayedEntitySpawn", "clientSideOnly");
-    g_offDesCanOptimize  = g_api->GetFieldOffset("sDelayedEntitySpawn", "canOptimizeAway");
+    g_offCmdInvItem = g_api->GetFieldOffset("Human_Server::sCommand", "inventoryItem");
 
     if (!req_field("Human_Server", "m_humanType", &g_offHumanServerType)) return false;
     g_offHumanServerExpendable = g_api->GetFieldOffset("Human_Server", "m_expendable");
@@ -5301,7 +5438,6 @@ static bool resolve_all_bindings(void) {
     if (!req_field("Equipment_Template", "category", &g_offEqpTmplCategory)) return false;
     g_offEqpTmplDiscardEntity = g_api->GetFieldOffset("Equipment_Template", "discardWithEntityWhenEmpty");
     if (!req_field("Equipment_Template", "quantity", &g_offEqpTmplQuantity)) return false;
-    g_offEqpTmplMobMods = g_api->GetFieldOffset("Equipment_Template", "mobilityModifiers");
     if (!req_field("HashedString", "m_pString", &g_offHashedStrPtr)) return false;
 
     if (!req_field("ModifiableParamsList", "params", &g_offModParamsList)) return false;
@@ -5343,10 +5479,6 @@ static bool resolve_all_bindings(void) {
     if (!req_field("Roster::Trooper", "inventory", &g_offTrooperInventory)) return false;
 
     if (!req_field("GUI::Item", "m_parent", &g_offGuiItemParent)) return false;
-    g_offGuiItemChildren = g_api->GetFieldOffset("GUI::Item", "m_children");
-    g_offLLHead = g_api->GetFieldOffset("LinkedList<GUI::Item>", "head");
-    g_offLLNext = g_api->GetFieldOffset("LinkedList<GUI::Item>", "next");
-    g_offLLOwner = g_api->GetFieldOffset("LinkedList<GUI::Item>", "owner");
     if (!req_field("GUI::Item", "m_size", &g_offGuiItemSize)) return false;
     if (!req_field("GUI::Item", "m_localOrigin", &g_offGuiItemLocalOrigin)) return false;
     if (!req_field("GUI::Item", "m_hidden", &g_offGuiItemHidden)) return false;
@@ -5378,6 +5510,7 @@ static bool resolve_all_bindings(void) {
     if (!req_enum("Inventory::eType", "SUPPORT_GEAR1", &g_slotSupport1)) return false;
     if (!req_enum("Inventory::eType", "SUPPORT_GEAR2", &g_slotSupport2)) return false;
     if (!req_enum("Inventory::eType", "SUPPORT_GEAR3", &g_slotSupport3)) return false;
+    if (!req_enum("eEquipmentState", "EQUIPMENT_STATE_HOLSTERED", &g_stateHolstered)) return false;
     if (!req_enum("eEquipmentState", "FIREARM_STATE_RELOADING", &g_stateReloading)) return false;
     if (!req_enum("eEquipmentState", "FIREARM_STATE_READIED", &g_stateReadied)) return false;
     if (!req_enum("eEquipmentState", "FIREARM_STATE_RELOADING_TO_READIED", &g_stateReloadToReadied)) return false;
@@ -5442,9 +5575,9 @@ static bool register_options(void) {
         RAC_RESET_BTN(RESET_MOB_SHELL, "Reset Mobility per Shotgun Shell to 0.25%."),
         RAC_FLOAT("Mobility per 40mm UBGL Round", "Move speed % penalty per extra underbarrel grenade launcher round above weapon default (and bonus below). 0.00% disables.", &g_optMobPerGl, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_UBGL, "Reset Mobility per 40mm UBGL Round to 0.50%."),
-        RAC_FLOAT("Mobility per Explosive", "Move speed % penalty per extra explosive charge (breaching/slap/C4) above item default (and bonus below). 0.00% disables.", &g_optMobPerExplosive, 15.0f, "%.2f%%"),
+        RAC_FLOAT("Mobility per Explosive", "Move speed % penalty per extra explosive charge above item default (Breaching Charges/C4 = 1.0x, Slap Charges = 0.75x). 0.00% disables.", &g_optMobPerExplosive, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_EXPLOSIVE, "Reset Mobility per Explosive to 1.50%."),
-        RAC_FLOAT("Mobility per Handheld", "Move speed % penalty per extra handheld grenade (frag/flash/smoke/stinger, excluding glowsticks) above item default. 0.00% disables.", &g_optMobPerHandheld, 15.0f, "%.2f%%"),
+        RAC_FLOAT("Mobility per Handheld", "Move speed % penalty per extra handheld grenade above item default (Flashbangs/Smokes = 1.0x, Frag/Lethal Grenades = 1.3x (+30%), Mini Grenades = 0.65x; glowsticks excluded). 0.00% disables.", &g_optMobPerHandheld, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_HANDHELD, "Reset Mobility per Handheld to 0.75%."),
         RAC_FLOAT("Mobility per Standalone GL Round", "Move speed % penalty per extra standalone grenade launcher round (M320/M79/MGL) above item default. 0.00% disables.", &g_optMobPerStdGl, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_STD_GL, "Reset Mobility per Standalone GL Round to 0.50%."),
@@ -5461,9 +5594,9 @@ static bool register_options(void) {
         RAC_RESET_BTN(RESET_CONCEAL_SHELL, "Reset Concealment per Shotgun Shell to 0.10."),
         RAC_FLOAT("Concealment per 40mm UBGL Round", "Concealment penalty per extra underbarrel grenade launcher round above weapon default (and bonus below). 0.00 disables.", &g_optConcealPerGl, 6.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_UBGL, "Reset Concealment per 40mm UBGL Round to 0.25."),
-        RAC_FLOAT("Concealment per Explosive", "Concealment penalty per extra explosive charge above item default (and bonus below). 0.00 disables.", &g_optConcealPerExplosive, 8.0f, "%.2f"),
+        RAC_FLOAT("Concealment per Explosive", "Concealment penalty per extra explosive charge above item default (Breaching Charges/C4 = 1.0x, Slap Charges = 0.75x). 0.00 disables.", &g_optConcealPerExplosive, 8.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_EXPLOSIVE, "Reset Concealment per Explosive to 0.60."),
-        RAC_FLOAT("Concealment per Handheld", "Concealment penalty per extra handheld grenade (excluding glowsticks) above item default. 0.00 disables.", &g_optConcealPerHandheld, 6.0f, "%.2f"),
+        RAC_FLOAT("Concealment per Handheld", "Concealment penalty per extra handheld grenade above item default (Flashbangs/Smokes = 1.0x, Frag/Lethal Grenades = 1.3x (+30%), Mini Grenades = 0.65x; glowsticks excluded). 0.00 disables.", &g_optConcealPerHandheld, 6.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_HANDHELD, "Reset Concealment per Handheld to 0.30."),
         RAC_FLOAT("Concealment per Standalone GL Round", "Concealment penalty per extra standalone grenade launcher round above item default. 0.00 disables.", &g_optConcealPerStdGl, 6.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_STD_GL, "Reset Concealment per Standalone GL Round to 0.25."),
@@ -5538,6 +5671,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnHumanUpdateConcealment, hook_human_update_concealment_pre, hook_human_update_concealment_post, "Human_Server::UpdateConcealmentFactor")) return 1;
     if (g_fnEqpGetTotalMobilityPct) {
         if (!install_hook(g_fnEqpGetTotalMobilityPct, hook_eqp_get_total_mobility_pre, hook_eqp_get_total_mobility_post, "EquipmentHelpers::GetTotalMobilityPercent")) return 1;
+    } else if (g_fnUpdateStatsBar) {
+        if (!install_hook(g_fnUpdateStatsBar, hook_update_stats_bar_pre, NULL, "UpdateStatsBar")) return 1;
     }
     if (!install_hook(g_fnEqpWorkOutConcealment, hook_eqp_workout_concealment_pre, hook_eqp_workout_concealment_post, "EquipmentHelpers::WorkOutConcealmentFactor")) return 1;
     if (!install_hook(g_fnUpdateTrooperProfiles, hook_update_trooper_profiles_pre, hook_update_trooper_profiles_post, "GameGUI::UpdateTrooperProfiles")) return 1;
@@ -5549,6 +5684,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnHumanClientNetRead, hook_human_client_on_new_state_pre, hook_human_client_on_new_state_post, "Human_Client::Net_SerializeStateRead")) return 1;
     if (!install_hook(g_fnHumanServerDeploy, hook_human_server_deploy_pre, hook_human_server_deploy_post, "Human_Server::Deploy")) return 1;
     if (!install_hook(g_fnServerOnDeployFinished, NULL, hook_server_on_deploy_finished_post, "GameServer::OnDeployFinished")) return 1;
+    if (g_fnProcessCmdDiscardWeapon && !install_hook(g_fnProcessCmdDiscardWeapon, hook_process_cmd_discard_pre, hook_process_cmd_discard_post, "Human_Server::ProcessCmdDiscardWeapon")) return 1;
+    if (g_fnInvUnequip && !install_hook(g_fnInvUnequip, hook_inv_unequip_pre, NULL, "Inventory_Server::Unequip")) return 1;
     if (!install_hook(g_fnNetProcessCommand, hook_net_process_command_pre, hook_net_process_command_post, "GameClient::Net_ProcessCommand")) return 1;
     if (!install_hook(g_fnGuiActionExecute, hook_gui_action_execute_pre, hook_gui_action_execute_post, "GUI::sAction::Execute")) return 1;
     if (!install_hook(g_fnRosterSave, NULL, hook_roster_save_post, "Roster::Save")) return 1;
