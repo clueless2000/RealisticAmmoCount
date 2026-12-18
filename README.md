@@ -1,6 +1,9 @@
-# Realistic Ammo Count (v1.2.4-1)
+# Realistic Ammo Count (v1.2.4-2)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.4-2 (DK2 v1.15) — What's New:**
+> - **Extended Reserve Magazine Cap (`0–30`):** Raised the maximum customizable reserve magazine count from `12` (Primary) / `8` (Secondary) up to **`30` reserve mags** for both Primary and Secondary magazine-fed firearms across loadout `-`/`+` controls, Modloader default sliders, Era/GMO presets, and Co-op sync.
 
 > **v1.2.4-1 (DK2 v1.15) — What's New:**
 > - **Opt-In Hide In-Game Ammo UI Toggles (default OFF):** Added two independent checkboxes under **General** in the Modloader menu for immersive/hardcore runs (live-toggleable in both Single-Player and Co-op):
@@ -44,8 +47,8 @@ Works **standalone** with vanilla DK2 + `dk2ml` (no other mods required), as wel
 Monochrome black-and-white native GUI controls placed cleanly inside each eligible loadout card (persisted per trooper in `settings.ini` and synced with Copy/Paste Loadout):
 
 - **Primary, Secondary & Support Firearms** *(reserve ONLY, on top of 1 loaded in the weapon)*:
-  - **Primary (magazine-fed):** `0–12` reserve mags (default `5`)
-  - **Secondary (magazine-fed):** `0–8` reserve mags (default `3`)
+  - **Primary (magazine-fed):** `0–30` reserve mags (default `5`)
+  - **Secondary (magazine-fed):** `0–30` reserve mags (default `3`)
   - **Shell-by-shell weapons** (`cyclicReload=1`, e.g., shotguns / revolvers): `0–48` loose reserve shells (default `16`, shown as `16S`), with customizable `Shift+Click` step (`2–12`, default `4`)
   - **Breaching Shotguns & Support Firearms** (`SupportGear1`, `SupportGear2`, `SupportGear3` — e.g., vanilla `Breacher Shotgun`, Blue Vector `FOG_Breacher Shotgun`, or modded mag-fed support firearms): `0–48` loose reserve shells (default `8S`) or `0–8` reserve mags for mag-fed support firearms, with full reload enforcement, in-mission HUD readout, Mobility/Concealment scaling, preset support, and Co-op sync
 
