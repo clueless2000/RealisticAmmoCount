@@ -47,15 +47,15 @@
 #include "dk2ml/dk2ml.h"
 
 #define MOD_NAME "Realistic Ammo Count"
-#define MOD_VERSION "1.2.4-1"
+#define MOD_VERSION "1.2.4-2"
 #define MOD_AUTHOR "Local"
 #define MOD_GAME_VERSION 115u
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, MOD_NAME, MOD_VERSION, MOD_AUTHOR, "", MOD_GAME_VERSION);
 
 #define ENTITY_POOL_CAP 12000u
-#define MAX_PRIMARY_MAGS 12
-#define MAX_SECONDARY_MAGS 8
+#define MAX_PRIMARY_MAGS 30
+#define MAX_SECONDARY_MAGS 30
 #define MAX_RESERVE_SHELLS 48
 #define MAX_GL_ROUNDS 12
 #define MAX_EXPLOSIVES 12
@@ -5640,9 +5640,9 @@ static bool register_options(void) {
         RAC_BOOL("Hide In-Game Reserve Mag / Ammo Pool UI", "Opt-in (default OFF): hides the reserve magazines [mags] / ammo pool (rounds) readout on the in-mission HUD and breaching shotgun counters.", &g_optHideHudReserve),
 
         RAC_HDR("Default Reserve Counts & Controls"),
-        RAC_INT("Default Primary Reserve Mags", "Default reserve magazines carried for magazine-fed Primary weapons (0-12, in addition to 1 loaded in the gun).", &g_optDefaultPrimaryMags, 0.0f, (float)MAX_PRIMARY_MAGS, "%d mags"),
+        RAC_INT("Default Primary Reserve Mags", "Default reserve magazines carried for magazine-fed Primary weapons (0-30, in addition to 1 loaded in the gun).", &g_optDefaultPrimaryMags, 0.0f, (float)MAX_PRIMARY_MAGS, "%d mags"),
         RAC_RESET_BTN(RESET_DEF_PRI_MAGS, "Reset Default Primary Reserve Mags to 5 mags."),
-        RAC_INT("Default Secondary Reserve Mags", "Default reserve magazines carried for magazine-fed Secondary weapons (0-8, in addition to 1 loaded in the gun).", &g_optDefaultSecondaryMags, 0.0f, (float)MAX_SECONDARY_MAGS, "%d mags"),
+        RAC_INT("Default Secondary Reserve Mags", "Default reserve magazines carried for magazine-fed Secondary weapons (0-30, in addition to 1 loaded in the gun).", &g_optDefaultSecondaryMags, 0.0f, (float)MAX_SECONDARY_MAGS, "%d mags"),
         RAC_RESET_BTN(RESET_DEF_SEC_MAGS, "Reset Default Secondary Reserve Mags to 3 mags."),
         RAC_INT("Default Reserve Shells (Shotguns / Revolvers)", "Default loose reserve shells carried for shell-by-shell (cyclic reload) weapons (0-48, in addition to loaded tube/cylinder).", &g_optDefaultShells, 0.0f, (float)MAX_RESERVE_SHELLS, "%d shells"),
         RAC_RESET_BTN(RESET_DEF_SHELLS, "Reset Default Reserve Shells to 16 shells."),
