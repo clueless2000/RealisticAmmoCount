@@ -4,8 +4,8 @@
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.3: Added FPV Drone / deployable drone count (1-6) with native multi-drone spawning via GameServer::AddDelayedEntitySpawn (Blue Vector BV_Drone, FBI HRT Drone HRT, etc.), fixed Breaching Shotgun capacity (2+1 = 3/3) and radial/tooltip reserve display, and optimized DLL/thumbnail size and INI lookup performance."
+	changeNotes="1.2.4: Fixed Customize screen Mobility bar on DK2 v1.15 (UpdateStatsBar hook), added per-type weight scaling for grenades and explosives (lethal frags 1.30x, flashbangs/smokes 1.0x, mini-grenades 0.65x, slap charges 0.75x, breaching charges/C4 1.0x), and reworked Blue Vector FPV Drone multi-spawn to use native discard/re-arm with two-way Co-op sync."
 	languageMod=""
 	gameVersion="115"
-	version="1.2.3"
+	version="1.2.4"
 />
