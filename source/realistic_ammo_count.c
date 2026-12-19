@@ -47,7 +47,7 @@
 #include "dk2ml/dk2ml.h"
 
 #define MOD_NAME "Realistic Ammo Count"
-#define MOD_VERSION "1.2.4-2"
+#define MOD_VERSION "1.2.4-3"
 #define MOD_AUTHOR "Local"
 #define MOD_GAME_VERSION 115u
 
@@ -271,6 +271,8 @@ static int32_t g_offEqpTmplName = -1;
 static int32_t g_offEqpTmplCategory = -1;
 static int32_t g_offEqpTmplDiscardEntity = -1;
 static int32_t g_offEqpTmplQuantity = -1;
+static int32_t g_offEqpTmplMobility = -1;
+static int32_t g_offEqpTmplConcealment = -1;
 static int32_t g_offHashedStrPtr = -1;
 
 static int32_t g_offModParamsList = -1;
@@ -433,6 +435,8 @@ typedef struct CustomizeGearCache {
     GearItemKind kind;
     int32_t nativeCount;
     float weightScale;
+    int32_t tmplMob;
+    float tmplConc;
 } CustomizeGearCache;
 
 typedef struct CustomizeSupportFirearmCache {
@@ -807,6 +811,17 @@ static float gear_conceal_per_item(GearItemKind kind) {
     }
 }
 
+static int32_t template_get_mobility_pct(const void* eqpTemplate) {
+    if (!eqpTemplate || g_offEqpTmplMobility < 0 || g_offMobModMove < 0) return 0;
+    return *(const int32_t*)((const uint8_t*)eqpTemplate + g_offEqpTmplMobility + g_offMobModMove);
+}
+
+static float template_get_concealment_mod(const void* eqpTemplate) {
+    if (!eqpTemplate || g_offEqpTmplConcealment < 0) return 0.0f;
+    float v = *(const float*)((const uint8_t*)eqpTemplate + g_offEqpTmplConcealment);
+    return isfinite(v) ? v : 0.0f;
+}
+
 /* Per-item weight scaling for Handhelds and Explosives so heavier lethal grenades
  * weigh ~30% more than flashbangs and lightweight mini-grenades / slap charges weigh less. */
 static float gear_item_weight_scale(const void* eqpTemplate, GearItemKind kind) {
@@ -817,7 +832,7 @@ static float gear_item_weight_scale(const void* eqpTemplate, GearItemKind kind) 
     if (kind == GEAR_HANDHELD) {
         if (str_contains_ci(name, "mini") || str_contains_ci(name, "micro") ||
             str_contains_ci(name, "v40") || str_contains_ci(name, "v-40")) {
-            return 0.65f;
+            return 0.60f;
         }
         if (str_contains_ci(name, "flash") || str_contains_ci(name, "stun") ||
             str_contains_ci(name, "bang") || str_contains_ci(name, "stinger") ||
@@ -839,7 +854,10 @@ static float gear_item_weight_scale(const void* eqpTemplate, GearItemKind kind) 
     }
 
     if (kind == GEAR_EXPLOSIVE) {
-        if (str_contains_ci(name, "slap")) return 0.75f;
+        if (str_contains_ci(name, "slap") || str_contains_ci(name, "tape") ||
+            str_contains_ci(name, "strip") || str_contains_ci(name, "door")) {
+            return 0.75f;
+        }
         return 1.0f;
     }
 
@@ -1330,7 +1348,8 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
                                               const GearItemKind gearKinds[3],
                                               const int gearNative[3],
                                               const int gearCounts[3],
-                                              const float gearWeights[3]) {
+                                              const float gearWeights[3],
+                                              const int gearTmplMob[3]) {
     if (!g_optEnabled || !g_optMobImpact) return 0;
     float delta = 0.0f;
     if (hasPri) {
@@ -1357,8 +1376,23 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
+                float perItem = gear_mob_per_item(gearKinds[i]);
+                if (perItem <= 0.0001f) continue;
                 float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
-                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_mob_per_item(gearKinds[i]) * w;
+                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
+                bool normalizePack = (gearKinds[i] == GEAR_HANDHELD) ||
+                                     (gearKinds[i] == GEAR_EXPLOSIVE && tmplMob > -6);
+                if (normalizePack) {
+                    /* Cancel arbitrary pack/slot XML mobility modifier (+2%, -1%, -2%, -3.5%, etc.)
+                     * and apply pure per-item weight for the actual carried count. */
+                    delta -= (float)tmplMob;
+                    delta -= (float)gearCounts[i] * perItem * w;
+                } else if (gearKinds[i] == GEAR_EXPLOSIVE && gearCounts[i] == 0) {
+                    /* Carrying 0 heavy breaching/demo charges cancels the template's heavy penalty. */
+                    delta -= (float)tmplMob;
+                } else {
+                    delta -= (float)(gearCounts[i] - gearNative[i]) * perItem * w;
+                }
             }
         }
     }
@@ -1371,7 +1405,9 @@ static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, 
                                                    const GearItemKind gearKinds[3],
                                                    const int gearNative[3],
                                                    const int gearCounts[3],
-                                                   const float gearWeights[3]) {
+                                                   const float gearWeights[3],
+                                                   const int gearTmplMob[3],
+                                                   const float gearTmplConc[3]) {
     if (!g_optEnabled || !g_optConcealImpact) return 0.0f;
     float delta = 0.0f;
     if (hasPri) {
@@ -1398,8 +1434,21 @@ static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, 
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < 3; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
+                float perItem = gear_conceal_per_item(gearKinds[i]);
+                if (perItem <= 0.0001f) continue;
                 float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
-                delta -= (float)(gearCounts[i] - gearNative[i]) * gear_conceal_per_item(gearKinds[i]) * w;
+                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
+                float tmplConc = gearTmplConc ? gearTmplConc[i] : 0.0f;
+                bool normalizePack = (gearKinds[i] == GEAR_HANDHELD) ||
+                                     (gearKinds[i] == GEAR_EXPLOSIVE && tmplMob > -6);
+                if (normalizePack) {
+                    delta -= tmplConc;
+                    delta -= (float)gearCounts[i] * perItem * w;
+                } else if (gearKinds[i] == GEAR_EXPLOSIVE && gearCounts[i] == 0) {
+                    delta -= tmplConc;
+                } else {
+                    delta -= (float)(gearCounts[i] - gearNative[i]) * perItem * w;
+                }
             }
         }
     }
@@ -2253,6 +2302,8 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     int gearNative[3] = {0, 0, 0};
     int gearCounts[3] = {0, 0, 0};
     float gearWeights[3] = {1.0f, 1.0f, 1.0f};
+    int gearTmplMob[3] = {0, 0, 0};
+    float gearTmplConc[3] = {0.0f, 0.0f, 0.0f};
     for (int g = 0; g < 3; ++g) {
         void* eqp = eqpSlots[gear_slot_enum(g)];
         if (!eqp) continue;
@@ -2264,6 +2315,8 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
             gearNative[g] = nat;
             gearCounts[g] = get_effective_gear_total(hid, name, g, k, nat);
             gearWeights[g] = gear_item_weight_scale(tmpl, k);
+            gearTmplMob[g] = template_get_mobility_pct(tmpl);
+            gearTmplConc[g] = template_get_concealment_mod(tmpl);
         }
     }
 
@@ -2290,10 +2343,10 @@ static void compute_human_server_loadout_deltas(void* humanServer, int* outMobDe
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraMob;
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights, gearTmplMob) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraConceal;
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, priMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, secMagSize, gearKinds, gearNative, gearCounts, gearWeights, gearTmplMob, gearTmplConc) + extraConceal;
     }
 }
 
@@ -2697,6 +2750,8 @@ static void update_customize_weapon_cache(const void* rosterTrooper) {
         g_custCache.gear[g].kind = classify_gear_template(gt, &nat);
         g_custCache.gear[g].nativeCount = nat;
         g_custCache.gear[g].weightScale = gear_item_weight_scale(gt, g_custCache.gear[g].kind);
+        g_custCache.gear[g].tmplMob = template_get_mobility_pct(gt);
+        g_custCache.gear[g].tmplConc = template_get_concealment_mod(gt);
     }
     for (int s = 0; s < 3; ++s) {
         g_custCache.supGun[s].hash = supHashes[s];
@@ -2748,12 +2803,16 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
     int gearNative[3] = {0, 0, 0};
     int gearCounts[3] = {0, 0, 0};
     float gearWeights[3] = {1.0f, 1.0f, 1.0f};
+    int gearTmplMob[3] = {0, 0, 0};
+    float gearTmplConc[3] = {0.0f, 0.0f, 0.0f};
     for (int g = 0; g < 3; ++g) {
         if (g_custCache.gear[g].kind != GEAR_NONE && g_custCache.gear[g].nativeCount > 0) {
             gearKinds[g] = g_custCache.gear[g].kind;
             gearNative[g] = g_custCache.gear[g].nativeCount;
             gearCounts[g] = get_trooper_gear_total_count(name, g, gearKinds[g], gearNative[g]);
             gearWeights[g] = g_custCache.gear[g].weightScale;
+            gearTmplMob[g] = g_custCache.gear[g].tmplMob;
+            gearTmplConc[g] = g_custCache.gear[g].tmplConc;
         }
     }
 
@@ -2775,10 +2834,10 @@ static void compute_customize_trooper_deltas(const void* rosterTrooper, int* out
     }
 
     if (outMobDelta) {
-        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraMob;
+        *outMobDelta = compute_mobility_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights, gearTmplMob) + extraMob;
     }
     if (outConcealDelta) {
-        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights) + extraConceal;
+        *outConcealDelta = compute_concealment_delta_for_loadout(hasPri, priCyclic, priCount, g_custCache.primaryMagSize, hasGl, nativeGlMax, glCount, hasSec, secCyclic, secCount, g_custCache.secondaryMagSize, gearKinds, gearNative, gearCounts, gearWeights, gearTmplMob, gearTmplConc) + extraConceal;
     }
 }
 
@@ -5521,6 +5580,8 @@ static bool resolve_all_bindings(void) {
     if (!req_field("Equipment_Template", "category", &g_offEqpTmplCategory)) return false;
     g_offEqpTmplDiscardEntity = g_api->GetFieldOffset("Equipment_Template", "discardWithEntityWhenEmpty");
     if (!req_field("Equipment_Template", "quantity", &g_offEqpTmplQuantity)) return false;
+    if (!req_field("Equipment_Template", "mobilityModifiers", &g_offEqpTmplMobility)) return false;
+    if (!req_field("Equipment_Template", "concealmentModifier", &g_offEqpTmplConcealment)) return false;
     if (!req_field("HashedString", "m_pString", &g_offHashedStrPtr)) return false;
 
     if (!req_field("ModifiableParamsList", "params", &g_offModParamsList)) return false;
@@ -5661,7 +5722,7 @@ static bool register_options(void) {
         RAC_RESET_BTN(RESET_MOB_UBGL, "Reset Mobility per 40mm UBGL Round to 0.50%."),
         RAC_FLOAT("Mobility per Explosive", "Move speed % penalty per extra explosive charge above item default (Breaching Charges/C4 = 1.0x, Slap Charges = 0.75x). 0.00% disables.", &g_optMobPerExplosive, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_EXPLOSIVE, "Reset Mobility per Explosive to 1.50%."),
-        RAC_FLOAT("Mobility per Handheld", "Move speed % penalty per extra handheld grenade above item default (Flashbangs/Smokes = 1.0x, Frag/Lethal Grenades = 1.3x (+30%), Mini Grenades = 0.65x; glowsticks excluded). 0.00% disables.", &g_optMobPerHandheld, 15.0f, "%.2f%%"),
+        RAC_FLOAT("Mobility per Handheld", "Move speed % penalty per handheld grenade carried (pack-size XML differences normalized). Mini/V40 = 0.60x, Flashbang/Smoke = 1.0x, Frag/Lethal = 1.30x; glowsticks excluded. 0.00% disables.", &g_optMobPerHandheld, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_HANDHELD, "Reset Mobility per Handheld to 0.75%."),
         RAC_FLOAT("Mobility per Standalone GL Round", "Move speed % penalty per extra standalone grenade launcher round (M320/M79/MGL) above item default. 0.00% disables.", &g_optMobPerStdGl, 15.0f, "%.2f%%"),
         RAC_RESET_BTN(RESET_MOB_STD_GL, "Reset Mobility per Standalone GL Round to 0.50%."),
@@ -5680,7 +5741,7 @@ static bool register_options(void) {
         RAC_RESET_BTN(RESET_CONCEAL_UBGL, "Reset Concealment per 40mm UBGL Round to 0.25."),
         RAC_FLOAT("Concealment per Explosive", "Concealment penalty per extra explosive charge above item default (Breaching Charges/C4 = 1.0x, Slap Charges = 0.75x). 0.00 disables.", &g_optConcealPerExplosive, 8.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_EXPLOSIVE, "Reset Concealment per Explosive to 0.60."),
-        RAC_FLOAT("Concealment per Handheld", "Concealment penalty per extra handheld grenade above item default (Flashbangs/Smokes = 1.0x, Frag/Lethal Grenades = 1.3x (+30%), Mini Grenades = 0.65x; glowsticks excluded). 0.00 disables.", &g_optConcealPerHandheld, 6.0f, "%.2f"),
+        RAC_FLOAT("Concealment per Handheld", "Concealment penalty per handheld grenade carried (pack-size XML differences normalized). Mini/V40 = 0.60x, Flashbang/Smoke = 1.0x, Frag/Lethal = 1.30x; glowsticks excluded. 0.00 disables.", &g_optConcealPerHandheld, 6.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_HANDHELD, "Reset Concealment per Handheld to 0.30."),
         RAC_FLOAT("Concealment per Standalone GL Round", "Concealment penalty per extra standalone grenade launcher round above item default. 0.00 disables.", &g_optConcealPerStdGl, 6.0f, "%.2f"),
         RAC_RESET_BTN(RESET_CONCEAL_STD_GL, "Reset Concealment per Standalone GL Round to 0.25."),
