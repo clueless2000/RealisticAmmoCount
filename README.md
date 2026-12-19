@@ -1,6 +1,9 @@
-# Realistic Ammo Count (v1.2.4-2)
+# Realistic Ammo Count (v1.2.4-3)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.4-3 (DK2 v1.15) — What's New:**
+> - **Normalized Grenade & Pouch-Explosive Weights:** Fixed inconsistent/backwards weights in multi-pack mods like Blue Vector (where V40 mini grenades could weigh more than regular frags or a 5-pack weighed more per item than a 3-pack). When Mobility or Concealment Impact is enabled, RAC now cancels each pack's baked XML modifier and applies pure per-item weight for the actual carried count (`Mini/V40 = 0.60×`, `Flashbang/Smoke/Stinger = 1.0×`, `Frag/Lethal = 1.30×`; `Slap/Tape/Strip/Door charges = 0.75×`, heavy `Breaching/C4 = 1.0×`), so identical counts always weigh the same regardless of pack size or pouch slot.
 
 > **v1.2.4-2 (DK2 v1.15) — What's New:**
 > - **Extended Reserve Magazine Cap (`0–30`):** Raised the maximum customizable reserve magazine count from `12` (Primary) / `8` (Secondary) up to **`30` reserve mags** for both Primary and Secondary magazine-fed firearms across loadout `-`/`+` controls, Modloader default sliders, Era/GMO presets, and Co-op sync.
