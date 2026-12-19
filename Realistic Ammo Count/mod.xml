@@ -4,8 +4,8 @@
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.4-2: Extended maximum customizable reserve magazine cap to 30 for both Primary and Secondary firearms (including Modloader default sliders, loadout +/- controls, presets, and Co-op sync)."
+	changeNotes="1.2.4-3: Normalized pack-size XML mobility/concealment modifiers for handheld grenades and lightweight explosives so V40 mini grenades (0.60x) always weigh less than flashbangs (1.0x) and regular frags (1.30x), and identical counts weigh the same regardless of pack size (1x/2x/3x/5x) or pouch slot."
 	languageMod=""
 	gameVersion="115"
-	version="1.2.4-2"
+	version="1.2.4-3"
 />
