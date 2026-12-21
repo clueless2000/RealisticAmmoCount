@@ -1,6 +1,14 @@
-# Realistic Ammo Count (v1.2.4-3)
+# Realistic Ammo Count (v1.2.6)
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
+
+> **v1.2.6 (DK2 v1.15) — What's New:**
+> - **Glowstick / Chemlight Ammo Count (`0–24`, default `8`):** Added ammo-count-only customization for glowsticks, chemlights, chemsticks, and cyalumes across all Utility and Support slots (`0–24` total, default `8`), with **zero Mobility or Concealment penalty** and full radial action wheel, deployment card, preset, and Co-op sync support.
+
+> **v1.2.5 (DK2 v1.15) — What's New:**
+> - **Fixed "Paste to All" Loadouts:** Fixed both native `bApplyToAll` and modded bulk-paste flows (via `Roster::Save` tracking) so Paste-All copies customized ammo, grenade, and gear counts to every trooper in the squad.
+> - **Full `SupportGear2` & `SupportGear3` Large-Slot Support:** Extended full consumable, launcher, explosive, drone, and glowstick tracking and persistence to `SupportGear2` and `SupportGear3` (fixing modded large-slot item count resets).
+> - **Load-Order-Independent Persistence & Non-ASCII Keys:** Hex-encoded non-ASCII bytes in `settings.ini` trooper keys to prevent name collisions on non-English/symbol trooper names, and flushed `settings.ini` immediately on save so custom counts persist reliably regardless of mod load order.
 
 > **v1.2.4-3 (DK2 v1.15) — What's New:**
 > - **Normalized Grenade & Pouch-Explosive Weights:** Fixed inconsistent/backwards weights in multi-pack mods like Blue Vector (where V40 mini grenades could weigh more than regular frags or a 5-pack weighed more per item than a 3-pack). When Mobility or Concealment Impact is enabled, RAC now cancels each pack's baked XML modifier and applies pure per-item weight for the actual carried count (`Mini/V40 = 0.60×`, `Flashbang/Smoke/Stinger = 1.0×`, `Frag/Lethal = 1.30×`; `Slap/Tape/Strip/Door charges = 0.75×`, heavy `Breaching/C4 = 1.0×`), so identical counts always weigh the same regardless of pack size or pouch slot.
@@ -57,14 +65,16 @@ Monochrome black-and-white native GUI controls placed cleanly inside each eligib
 
 - **All Launchers — Fixed `1 Loaded + N Reserve`** *(always on, independent of the Magazine Mode toggle)*:
   - **Underbarrel Grenade Launchers (UBGL)** *(bottom-left of Primary card, shown as `4G`)*: `0–12` reserve rounds on top of `1` chambered round (default = `nativeTotal - 1`, e.g., `4` reserve = `5` total; `0` reserve = `1` total)
-  - **Standalone Grenade Launchers** (`SupportGear1`, e.g., M320 / M79 / MGL): `0–12` reserve rounds on top of `1` loaded round
-  - **Rocket Launchers** (`SupportGear1`, e.g., AT4 / RPG / M3 Carl Gustaf): `0–6` reserve rockets on top of `1` loaded rocket (default `0` reserve = `1` total for single-shot launchers)
+  - **Standalone Grenade Launchers** (`SupportGear1–3`, e.g., M320 / M79 / MGL): `0–12` reserve rounds on top of `1` loaded round
+  - **Rocket Launchers** (`SupportGear1–3`, e.g., AT4 / RPG / M3 Carl Gustaf): `0–6` reserve rockets on top of `1` loaded rocket (default `0` reserve = `1` total for single-shot launchers)
 
-- **Utility Pouches (`UtilityPouch1`, `UtilityPouch2`) & `SupportGear1`** *(total carried count)*:
+- **Utility Pouches (`UtilityPouch1`, `UtilityPouch2`) & Support Gear (`SupportGear1–3`)** *(total carried count)*:
   - **Explosives** (breaching charges, slap charges, C4, etc.): `0–12` (default = item's native count)
-  - **Handhelds** (frags, flashbangs, 9-bangs, stingers, smokes, etc. — glowsticks / chemlights excluded): `0–12` (default = item's native count)
+  - **Handhelds** (frags, flashbangs, 9-bangs, stingers, smokes, etc.): `0–12` (default = item's native count)
+  - **Glowsticks / Chemlights** *(ammo count only — zero Mobility/Concealment penalty)*: `0–24` (default `8`)
+  - **Deployable Drones** (e.g., Blue Vector `BV_Drone`, `Drone HRT`): `1–6` (default = item's native count)
 
-- **Exclusions:** Mounted weapons (e.g., DShK), enemy weapons, glowsticks, and non-consumable tools (Crowbar, Spy Camera, Lockpick, Bolt Cutters, Dynamic Hammer, Shield, etc.) are excluded.
+- **Exclusions:** Mounted weapons (e.g., DShK), enemy weapons, and non-consumable tools (Crowbar, Spy Camera, Lockpick, Bolt Cutters, Dynamic Hammer, Shield, etc.) are excluded.
 
 ### 2. Two Reserve Simulation Modes for Firearms (Modloader Menu)
 - **Simulated Separate Magazine Tracking (ON):** Tracks every reserve magazine individually. The first reload cycle loads initial reserve mags `Mag #1` to `Mag #N` strictly in order and retains partially spent mags from tactical reloads at the back (preserving `+1` chambered rounds on closed-bolt firearms). After the initial cycle, reloads pick the reserve mag with the most rounds left.
