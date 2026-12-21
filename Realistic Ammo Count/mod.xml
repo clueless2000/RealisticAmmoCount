@@ -1,11 +1,11 @@
 <Mod
 	title="Realistic Ammo Count"
-	description="Replaces unlimited Primary &amp; Secondary reserve ammo with finite, per-trooper customizable magazine and shell counts, plus customizable counts for UBGLs, Utility Pouches, and Support Gear 1 (explosives, handhelds excluding glowsticks, standalone GLs, and rocket launchers), with live Mobility &amp; Concealment impact. Requires dk2ml 2.0.2+; era's UI Enhancements recommended (UI layout tailored for it)."
+	description="Replaces unlimited Primary &amp; Secondary reserve ammo with finite, per-trooper customizable magazine and shell counts, plus customizable counts for UBGLs, Utility Pouches, and Support Gear 1-3 (explosives, handhelds, glowsticks 0-24 default 8 ammo count only, standalone GLs, rocket launchers, and drones), with live Mobility &amp; Concealment impact. Requires dk2ml 2.0.2+; era's UI Enhancements recommended (UI layout tailored for it)."
 	image="mod_image.jpg"
 	author="Local"
 	tags="Gameplay,Realism"
-	changeNotes="1.2.4-3: Normalized pack-size XML mobility/concealment modifiers for handheld grenades and lightweight explosives so V40 mini grenades (0.60x) always weigh less than flashbangs (1.0x) and regular frags (1.30x), and identical counts weigh the same regardless of pack size (1x/2x/3x/5x) or pouch slot."
+	changeNotes="1.2.6: Added ammo count customization for glowsticks/chemlights (0-24, default 8) with zero mobility/concealment penalty, full persistence across all Utility &amp; Support slots, and live radial wheel / deployment card updates."
 	languageMod=""
 	gameVersion="115"
-	version="1.2.4-3"
+	version="1.2.6"
 />
