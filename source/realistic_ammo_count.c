@@ -45,11 +45,12 @@
 #include <string.h>
 
 #include "dk2ml/dk2ml.h"
+#include "rac_loadout_counts_api.h"
 
 #define MOD_NAME "Realistic Ammo Count"
 #define MOD_VERSION "1.2.6"
 #define MOD_AUTHOR "Local"
-#define MOD_GAME_VERSION 115u
+#define MOD_GAME_VERSION 116u
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, MOD_NAME, MOD_VERSION, MOD_AUTHOR, "", MOD_GAME_VERSION);
 
@@ -3089,6 +3090,66 @@ static void* find_squad_for_trooper(const void* rosterTrooper);
 static uint64_t hash_trooper_equipment(const void* rosterTrooper);
 static bool same_section_family(const char* clsA, const char* clsB);
 
+/* --- Managed Paste Tracking (Optional RAC.LoadoutCounts Integration API) --- */
+#define MAX_MANAGED_PASTES 64
+#define MANAGED_PASTE_DEFERRED_MS 2000u
+
+typedef struct ManagedPasteEntry {
+    const void* trooper;
+    int32_t     depth;
+    uint32_t    endTick;
+} ManagedPasteEntry;
+
+static ManagedPasteEntry g_managedPastes[MAX_MANAGED_PASTES];
+
+static bool is_trooper_managed_paste_active(const void* trooper) {
+    if (!trooper) return false;
+    for (int i = 0; i < MAX_MANAGED_PASTES; ++i) {
+        if (g_managedPastes[i].trooper == trooper && g_managedPastes[i].depth > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_trooper_managed_paste(const void* trooper) {
+    if (!trooper) return false;
+    uint32_t now = GetTickCount();
+    for (int i = 0; i < MAX_MANAGED_PASTES; ++i) {
+        if (g_managedPastes[i].trooper != trooper) continue;
+        if (g_managedPastes[i].depth > 0) return true;
+        if (g_managedPastes[i].endTick != 0 &&
+            (uint32_t)(now - g_managedPastes[i].endTick) <= MANAGED_PASTE_DEFERRED_MS) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void sync_squad_snapshot_for_trooper(const void* trooper) {
+    if (!trooper) return;
+    void* sq = find_squad_for_trooper(trooper);
+    if (!sq) return;
+    if (g_squadSnap.squadPtr != sq) {
+        refresh_squad_snapshot((void*)trooper);
+        return;
+    }
+    int32_t n = *(const int32_t*)((const uint8_t*)sq + g_offSquadNumRoster);
+    if (n > 32) n = 32;
+    if (n != g_squadSnap.count) {
+        refresh_squad_snapshot((void*)trooper);
+        return;
+    }
+    const uint8_t* base = (const uint8_t*)sq + g_offSquadRoster;
+    for (int i = 0; i < n; ++i) {
+        const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
+        if ((const void*)m == trooper) {
+            g_squadSnap.hashes[i] = hash_trooper_equipment(m);
+            return;
+        }
+    }
+}
+
 static void copy_trooper_cfg(const char* srcName, const char* dstName) {
     if (!srcName || !srcName[0] || !dstName || !dstName[0] || _stricmp(srcName, dstName) == 0) return;
     load_trooper_cfg_from_ini(srcName);
@@ -3139,7 +3200,7 @@ static void hook_customize_on_paste_post(DK2ML_Regs* regs, void* user) {
     if (!srcName[0]) return;
 
     int pastedCount = 0;
-    if (dstTr && dstTr != srcTr) {
+    if (dstTr && dstTr != srcTr && !is_trooper_managed_paste(dstTr)) {
         const char* dstName = get_trooper_name_from_roster(dstTr);
         if (dstName[0]) {
             copy_trooper_cfg(srcName, dstName);
@@ -3158,6 +3219,7 @@ static void hook_customize_on_paste_post(DK2ML_Regs* regs, void* user) {
             for (int i = 0; i < n; ++i) {
                 const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
                 if ((const void*)m == srcTr || (const void*)m == dstTr) continue;
+                if (is_trooper_managed_paste(m)) continue;
                 uint64_t mh = hash_trooper_equipment(m);
                 bool changed = (g_squadSnap.squadPtr == sq && i < g_squadSnap.count && mh != g_squadSnap.hashes[i]);
                 const char* mCls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
@@ -3171,7 +3233,9 @@ static void hook_customize_on_paste_post(DK2ML_Regs* regs, void* user) {
                 }
             }
         }
-        g_api->Log("Paste-All synced RAC counts from '%s' to %d troopers", srcName, pastedCount);
+        if (pastedCount > 0) {
+            g_api->Log("Paste-All synced RAC counts from '%s' to %d troopers", srcName, pastedCount);
+        }
     }
 
     if (dstTr) {
@@ -5298,6 +5362,12 @@ static void hook_roster_save_post(DK2ML_Regs* regs, void* user) {
     for (int i = 0; i < n; ++i) {
         const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
         uint64_t h = hash_trooper_equipment(m);
+        if (is_trooper_managed_paste(m)) {
+            /* Trooper is under an active or recently-ended managed paste (e.g. GMO):
+             * sync snapshot hash and skip automatic whole-loadout count copying. */
+            g_squadSnap.hashes[i] = h;
+            continue;
+        }
         if (h != g_squadSnap.hashes[i]) {
             changedTotal++;
             const char* cls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
@@ -5345,6 +5415,7 @@ static void hook_roster_save_post(DK2ML_Regs* regs, void* user) {
                 for (int i = 0; i < n; ++i) {
                     const uint8_t* m = base + (size_t)i * g_szRosterTrooper;
                     if ((const void*)m == srcTr) continue;
+                    if (is_trooper_managed_paste(m)) continue;
                     uint64_t mh = hash_trooper_equipment(m);
                     if (mh == g_squadSnap.hashes[i]) continue;
                     const char* mCls = (g_offTrooperClassName >= 0) ? read_static_str48(m + g_offTrooperClassName) : "";
@@ -5982,6 +6053,222 @@ static bool register_options(void) {
     return true;
 }
 
+/* --- Published Integration Interface: RAC.LoadoutCounts v1 --- */
+
+static const void* rac_api_get_slot_template(const void* trooper, int32_t slot, const char** outItemId) {
+    if (outItemId) *outItemId = "";
+    if (!trooper || slot < 0 || slot >= 27 || g_offTrooperInventory < 0 || g_szStaticStr48 == 0) {
+        return NULL;
+    }
+    const uint8_t* entry = (const uint8_t*)trooper + g_offTrooperInventory + (size_t)slot * g_szStaticStr48;
+    const char* itemId = (const char*)(entry + g_offStaticStr48Buf);
+    uint32_t itemHash = *(const uint32_t*)(entry + g_offStaticStr48Hash);
+    if (!itemId || !itemId[0]) return NULL;
+    if (outItemId) *outItemId = itemId;
+    return lookup_equipment_template(itemHash, itemId);
+}
+
+static int rac_api_slot_to_gear_idx(int32_t slot) {
+    if (slot == (int32_t)g_slotUtility1) return 0;
+    if (slot == (int32_t)g_slotUtility2) return 1;
+    if (slot == (int32_t)g_slotSupport1) return 2;
+    if (slot == (int32_t)g_slotSupport2) return 3;
+    if (slot == (int32_t)g_slotSupport3) return 4;
+    return -1;
+}
+
+static bool rac_api_get_count(const void* trooper, int32_t slot, int32_t* count) {
+    if (!trooper || !count) return false;
+    const char* trooperName = get_trooper_name_from_roster(trooper);
+    if (!trooperName || !trooperName[0]) return false;
+
+    const char* itemId = NULL;
+    const void* tmpl = rac_api_get_slot_template(trooper, slot, &itemId);
+    if (!tmpl) return false;
+
+    load_trooper_cfg_from_ini(trooperName);
+
+    if (slot == (int32_t)g_slotPrimary || slot == (int32_t)g_slotSecondary) {
+        if (*(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) != (int32_t)g_eqpTypeFirearm) {
+            return false;
+        }
+        if (template_get_mag_size(tmpl) <= 0) return false;
+        bool isPrimary = (slot == (int32_t)g_slotPrimary);
+        bool isCyclic = template_is_cyclic_reload(tmpl);
+        *count = (int32_t)get_trooper_reserve_count(trooperName, isPrimary, isCyclic);
+        return true;
+    }
+
+    int gearIdx = rac_api_slot_to_gear_idx(slot);
+    if (gearIdx < 0) return false;
+
+    if (is_support_slot_enum(slot)) {
+        int32_t magSz = 0;
+        bool isCyclic = false;
+        if (template_is_support_firearm(tmpl, &magSz, &isCyclic)) {
+            *count = (int32_t)get_trooper_support_firearm_count(trooperName, isCyclic);
+            return true;
+        }
+    }
+
+    int32_t nativeTotal = 0;
+    GearItemKind kind = classify_gear_template(tmpl, &nativeTotal);
+    if (kind == GEAR_NONE || gear_max_for_kind(kind) <= 0) return false;
+    *count = (int32_t)get_trooper_gear_ui_count(trooperName, gearIdx, kind, nativeTotal);
+    return true;
+}
+
+static void rac_api_maybe_refresh_ui(void* trooper) {
+    if (!trooper || is_trooper_managed_paste_active(trooper)) return;
+    if (trooper == get_active_customize_trooper()) {
+        refresh_loadout_value_texts(trooper);
+        g_pendingStatsRefresh = true;
+    }
+}
+
+static bool rac_api_set_count(void* trooper, int32_t slot, const char* expectedItemId, int32_t count) {
+    if (!trooper || !expectedItemId || !expectedItemId[0] || count < 0) return false;
+    const char* trooperName = get_trooper_name_from_roster(trooper);
+    if (!trooperName || !trooperName[0]) return false;
+
+    const char* itemId = NULL;
+    const void* tmpl = rac_api_get_slot_template(trooper, slot, &itemId);
+    if (!tmpl || !itemId || _stricmp(itemId, expectedItemId) != 0) return false;
+
+    /* Ensure all other slots' persisted counts for this trooper are loaded before mutating one slot */
+    load_trooper_cfg_from_ini(trooperName);
+
+    if (slot == (int32_t)g_slotPrimary || slot == (int32_t)g_slotSecondary) {
+        if (*(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) != (int32_t)g_eqpTypeFirearm) {
+            return false;
+        }
+        if (template_get_mag_size(tmpl) <= 0) return false;
+        bool isPrimary = (slot == (int32_t)g_slotPrimary);
+        bool isCyclic = template_is_cyclic_reload(tmpl);
+        set_trooper_reserve_count(trooperName, isPrimary, isCyclic, (int)count);
+        rac_api_maybe_refresh_ui(trooper);
+        return true;
+    }
+
+    int gearIdx = rac_api_slot_to_gear_idx(slot);
+    if (gearIdx < 0) return false;
+
+    if (is_support_slot_enum(slot)) {
+        int32_t magSz = 0;
+        bool isCyclic = false;
+        if (template_is_support_firearm(tmpl, &magSz, &isCyclic)) {
+            set_trooper_support_firearm_count(trooperName, isCyclic, (int)count);
+            rac_api_maybe_refresh_ui(trooper);
+            return true;
+        }
+    }
+
+    int32_t nativeTotal = 0;
+    GearItemKind kind = classify_gear_template(tmpl, &nativeTotal);
+    if (kind == GEAR_NONE || gear_max_for_kind(kind) <= 0) return false;
+    set_trooper_gear_count(trooperName, gearIdx, kind, (int)count);
+    rac_api_maybe_refresh_ui(trooper);
+    return true;
+}
+
+static bool rac_api_get_secondary_count(const void* trooper, int32_t slot, int32_t* count) {
+    if (!trooper || !count || slot != (int32_t)g_slotPrimary) return false;
+    const char* trooperName = get_trooper_name_from_roster(trooper);
+    if (!trooperName || !trooperName[0]) return false;
+
+    const char* itemId = NULL;
+    const void* tmpl = rac_api_get_slot_template(trooper, slot, &itemId);
+    if (!tmpl || *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) != (int32_t)g_eqpTypeFirearm) {
+        return false;
+    }
+    int32_t nativeGlMax = 0;
+    if (!template_detect_ubgl(tmpl, &nativeGlMax)) return false;
+
+    load_trooper_cfg_from_ini(trooperName);
+    *count = (int32_t)get_trooper_gl_reserve(trooperName, nativeGlMax);
+    return true;
+}
+
+static bool rac_api_set_secondary_count(void* trooper, int32_t slot, const char* expectedItemId, int32_t count) {
+    if (!trooper || !expectedItemId || !expectedItemId[0] || count < 0 || slot != (int32_t)g_slotPrimary) {
+        return false;
+    }
+    const char* trooperName = get_trooper_name_from_roster(trooper);
+    if (!trooperName || !trooperName[0]) return false;
+
+    const char* itemId = NULL;
+    const void* tmpl = rac_api_get_slot_template(trooper, slot, &itemId);
+    if (!tmpl || !itemId || _stricmp(itemId, expectedItemId) != 0) return false;
+    if (*(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType) != (int32_t)g_eqpTypeFirearm) {
+        return false;
+    }
+    int32_t nativeGlMax = 0;
+    if (!template_detect_ubgl(tmpl, &nativeGlMax)) return false;
+
+    load_trooper_cfg_from_ini(trooperName);
+    set_trooper_gl_count(trooperName, (int)count);
+    rac_api_maybe_refresh_ui(trooper);
+    return true;
+}
+
+static bool rac_api_begin_managed_paste(void* trooper) {
+    if (!trooper) return false;
+    uint32_t now = GetTickCount();
+    int freeIdx = -1;
+    for (int i = 0; i < MAX_MANAGED_PASTES; ++i) {
+        if (g_managedPastes[i].trooper == trooper) {
+            g_managedPastes[i].depth++;
+            g_managedPastes[i].endTick = 0;
+            return true;
+        }
+        if (freeIdx < 0) {
+            bool expired = (g_managedPastes[i].trooper == NULL) ||
+                           (g_managedPastes[i].depth <= 0 &&
+                            (g_managedPastes[i].endTick == 0 ||
+                             (uint32_t)(now - g_managedPastes[i].endTick) > MANAGED_PASTE_DEFERRED_MS));
+            if (expired) freeIdx = i;
+        }
+    }
+    if (freeIdx < 0) return false;
+    g_managedPastes[freeIdx].trooper = trooper;
+    g_managedPastes[freeIdx].depth = 1;
+    g_managedPastes[freeIdx].endTick = 0;
+    return true;
+}
+
+static void rac_api_end_managed_paste(void* trooper) {
+    if (!trooper) return;
+    uint32_t now = GetTickCount();
+    if (now == 0) now = 1;
+    for (int i = 0; i < MAX_MANAGED_PASTES; ++i) {
+        if (g_managedPastes[i].trooper != trooper) continue;
+        if (g_managedPastes[i].depth > 0) {
+            g_managedPastes[i].depth--;
+        }
+        if (g_managedPastes[i].depth <= 0) {
+            g_managedPastes[i].depth = 0;
+            g_managedPastes[i].endTick = now;
+            /* Sync squad snapshot now so any deferred Roster::Save sees no unmanaged diff */
+            sync_squad_snapshot_for_trooper(trooper);
+            if (trooper == get_active_customize_trooper()) {
+                refresh_loadout_value_texts(trooper);
+                g_pendingStatsRefresh = true;
+            }
+        }
+        return;
+    }
+}
+
+static const RAC_LoadoutCounts_V1 g_racLoadoutCountsApi = {
+    sizeof(RAC_LoadoutCounts_V1),
+    rac_api_get_count,
+    rac_api_set_count,
+    rac_api_begin_managed_paste,
+    rac_api_end_managed_paste,
+    rac_api_get_secondary_count,
+    rac_api_set_secondary_count
+};
+
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* info) {
     (void)info;
     if (!api || api->apiVersion < 1 || api->structSize < offsetof(DK2ML_API, GuiSetCallback) + sizeof(api->GuiSetCallback)) {
@@ -6049,6 +6336,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     if (!install_hook(g_fnNetProcessCommand, hook_net_process_command_pre, hook_net_process_command_post, "GameClient::Net_ProcessCommand")) return 1;
     if (!install_hook(g_fnGuiActionExecute, hook_gui_action_execute_pre, hook_gui_action_execute_post, "GUI::sAction::Execute")) return 1;
     if (!install_hook(g_fnRosterSave, NULL, hook_roster_save_post, "Roster::Save")) return 1;
+
+    if (api->PublishInterface) {
+        DK2ML_Status pubSt = api->PublishInterface(
+            RAC_LOADOUT_COUNTS_INTERFACE_NAME,
+            RAC_LOADOUT_COUNTS_INTERFACE_VERSION,
+            &g_racLoadoutCountsApi);
+        if (pubSt != DK2ML_OK) {
+            api->Log("PublishInterface(%s v%u) failed (status=%d)",
+                     RAC_LOADOUT_COUNTS_INTERFACE_NAME,
+                     RAC_LOADOUT_COUNTS_INTERFACE_VERSION, (int)pubSt);
+        }
+    }
 
     api->Log("%s %s ready (game v%u, enabled=%d, separateMags=%d, defPri=%d, defSec=%d, defShells=%d[step=%d], mob[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], conceal[p=%.2f,s=%.2f,sh=%.2f,gl=%.2f], hideCur=%d, hideRes=%d)",
              MOD_NAME, MOD_VERSION, api->GetGameVersion(),

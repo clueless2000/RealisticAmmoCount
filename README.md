@@ -2,6 +2,9 @@
 
 Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3855065129
 
+> **v1.2.6-1 (DK2 v1.16) — What's New:**
+> - **Integration patch with Gear Management OverHaul:** Published the optional `RAC.LoadoutCounts` v1 C interface via `dk2ml` (`PublishInterface`/`GetInterface`, see `source/rac_loadout_counts_api.h`) with per-slot `GetCount`/`SetCount`, optional `GetSecondaryCount`/`SetSecondaryCount` (for Primary UBGL reserve counts), and `BeginManagedPaste`/`EndManagedPaste` (handling both immediate and deferred `Roster::Save` suppression) so GMO can copy/paste individual slots, Paste to All, and load presets without overwriting locked or unchanged slots.
+
 > **v1.2.6 (DK2 v1.15) — What's New:**
 > - **Glowstick / Chemlight Ammo Count (`0–24`, default `8`):** Added ammo-count-only customization for glowsticks, chemlights, chemsticks, and cyalumes across all Utility and Support slots (`0–24` total, default `8`), with **zero Mobility or Concealment penalty** and full radial action wheel, deployment card, preset, and Co-op sync support.
 
