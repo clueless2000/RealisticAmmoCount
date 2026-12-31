@@ -293,6 +293,7 @@ static int32_t g_offFirearmCyclicReloading = -1;
 static int32_t g_offFirearmMagSize = -1;
 static int32_t g_offFirearmMagSizeProj = -1;
 static int32_t g_offFirearmTmplProjParams = -1;
+static int32_t g_offProjParamsMaxVelocity = -1;
 static int32_t g_offFirearmTmplAtkProj = -1;
 static int32_t g_offListAtkRefElements = -1;
 
@@ -897,10 +898,13 @@ static bool is_support_slot_enum(int32_t slot) {
             slot == (int32_t)g_slotSupport3);
 }
 
-/* Exclude single-use unit/drone spawners (e.g., Blue Vector BV_Drone, FBI HRT Drone HRT):
- * These items fire a dummy projectile so m_quantity reaches 0 and triggers
- * discardWithEntityWhenEmpty="<HumanEntity>" to spawn the controllable drone.
- * Modifying their quantity prevents m_quantity from reaching 0, breaking drone spawning! */
+/* Detect single-use deployable entity spawners (e.g., Blue Vector BV_Drone, FBI HRT Drone HRT,
+ * Arachne ARC_Deployable_Barrier -> ARC_Barrier, JSOC_Proximity_Mine -> Jsoc_Proximity_Dummy):
+ * These Firearm items fire a low/zero-velocity dummy projectile solely so m_quantity reaches 0
+ * and triggers discardWithEntityWhenEmpty="<Entity>" to spawn the real 3D entity/unit.
+ * Directly raising server m_quantity > 1 prevents m_quantity from reaching 0, breaking spawning!
+ * Real rocket launchers whose discardWithEntityWhenEmpty only drops a spent empty tube
+ * (e.g., DiscardedAT4, DiscardedM72LAW, bv_M72_discard, MSOC_M72_Empty) remain GEAR_ROCKET. */
 static bool template_is_deployable_unit(const void* eqpTemplate) {
     if (!eqpTemplate) return false;
     const char* name = read_hashed_str((const uint8_t*)eqpTemplate + g_offEqpTmplName);
@@ -909,7 +913,7 @@ static bool template_is_deployable_unit(const void* eqpTemplate) {
         return true;
     }
     if (g_offEqpTmplDiscardEntity >= 0) {
-        const char* discardName = *(const char* const*)((const uint8_t*)eqpTemplate + g_offEqpTmplDiscardEntity);
+        const char* discardName = read_hashed_str((const uint8_t*)eqpTemplate + g_offEqpTmplDiscardEntity);
         if (discardName && discardName[0]) {
             if (str_contains_ci(discardName, "drone") || str_contains_ci(discardName, "fpv") ||
                 str_contains_ci(discardName, "_uav") || str_contains_ci(discardName, "uav_")) {
@@ -918,6 +922,29 @@ static bool template_is_deployable_unit(const void* eqpTemplate) {
             if (g_fnObjLibGetEntityByName && g_vtHumanTemplate && g_ppObjectLibrary && *g_ppObjectLibrary) {
                 const void* entTmpl = g_fnObjLibGetEntityByName(*g_ppObjectLibrary, discardName);
                 if (entTmpl && *(void* const*)entTmpl == g_vtHumanTemplate) {
+                    return true;
+                }
+            }
+            bool looksLikeSpentTube =
+                str_contains_ci(discardName, "discard") ||
+                str_contains_ci(discardName, "empty") ||
+                str_contains_ci(discardName, "spent") ||
+                str_contains_ci(discardName, "tube");
+            if (!looksLikeSpentTube) {
+                int32_t eqpType = *(const int32_t*)((const uint8_t*)eqpTemplate + g_offEqpTmplType);
+                if (eqpType == (int32_t)g_eqpTypeFirearm && g_offFirearmTmplProjParams >= 0) {
+                    const void* projParams = *(const void* const*)((const uint8_t*)eqpTemplate + g_offFirearmTmplProjParams);
+                    if (projParams && g_offProjParamsMaxVelocity >= 0) {
+                        float maxVel = *(const float*)((const uint8_t*)projParams + g_offProjParamsMaxVelocity);
+                        if (maxVel <= 1.5f) {
+                            return true;
+                        }
+                    }
+                }
+                if (str_contains_ci(name, "barrier") || str_contains_ci(discardName, "barrier") ||
+                    str_contains_ci(name, "barricade") || str_contains_ci(discardName, "barricade") ||
+                    str_contains_ci(name, "deployable") || str_contains_ci(name, "proximity_mine") ||
+                    str_contains_ci(name, "turret") || str_contains_ci(name, "sentry")) {
                     return true;
                 }
             }
@@ -2215,6 +2242,24 @@ static GearSlotState* register_gear_for_human(void* humanServer, void* equipment
     }
 
     const char* trooperName = get_trooper_name_from_entity_id(ownerId);
+    if (kind == GEAR_DRONE && is_mission_clock_started()) {
+        /* Mid-mission re-equip (e.g., Formation packing up Arachne's Deployable Barrier):
+         * restore a single native deployable rather than duplicating back to customMax. */
+        if (trooperName && trooperName[0]) {
+            load_trooper_cfg_from_ini(trooperName);
+            gs->trooperNameResolved = true;
+            strncpy(gs->resolvedName, trooperName, sizeof(gs->resolvedName) - 1);
+            gs->resolvedName[sizeof(gs->resolvedName) - 1] = '\0';
+        }
+        gs->appliedCfgHash = compute_effective_cfg_hash(ownerId, trooperName);
+        gs->customMax = get_effective_gear_total(ownerId, trooperName, gearIdx, kind, nativeMax);
+        gs->droneRemaining = (nativeMax > 0) ? nativeMax : 1;
+        gs->prevQty = gs->droneRemaining;
+        gs->hasBeenUsed = true;
+        *(int32_t*)((uint8_t*)gs->equipment + g_offEqpQuantity) = gs->droneNativeRawQty;
+        sync_drone_client_qty(gs);
+        return gs;
+    }
     apply_initial_gear_count(gs, trooperName);
     if (gs->trooperNameResolved) {
         refresh_human_server_mobility_and_concealment(humanServer);
@@ -4993,13 +5038,16 @@ static void hook_process_cmd_discard_post(DK2ML_Regs* regs, void* user) {
             }
         }
         sync_drone_client_qty(gs);
-        g_api->Log("Native drone deployed for trooper %u (%d/%d drones remaining)",
+        g_api->Log("Native deployable spawned for trooper %u (%d/%d remaining)",
                    gs->ownerId, gs->droneRemaining, gs->customMax);
     } else if (gs->droneRemaining == 1) {
         gs->droneRemaining = 0;
         gs->prevQty = 0;
         gs->hasBeenUsed = true;
         sync_drone_client_qty(gs);
+        if (eqpSlots[gs->slot] == NULL) {
+            gs->equipment = NULL;
+        }
     }
 }
 
@@ -5881,6 +5929,7 @@ static bool resolve_all_bindings(void) {
     if (!req_field("Firearm", "m_magSizeBullets", &g_offFirearmMagSize)) return false;
     if (!req_field("Firearm", "m_magSizeProjectiles", &g_offFirearmMagSizeProj)) return false;
     if (!req_field("EqpFirearm_Template", "pProjectileParams", &g_offFirearmTmplProjParams)) return false;
+    g_offProjParamsMaxVelocity = g_api->GetFieldOffset("ProjectileParams", "maxVelocity");
     if (!req_field("EqpFirearm_Template", "attackTypesProjectile", &g_offFirearmTmplAtkProj)) return false;
     if (!req_field("List<EqpFirearm_Template::AttackTypeRef>", "m_elements", &g_offListAtkRefElements)) return false;
 
