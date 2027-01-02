@@ -1461,36 +1461,52 @@ static int compute_mobility_delta_for_loadout(bool hasPri, bool priCyclic, int p
                                               const int gearCounts[NUM_GEAR_SLOTS],
                                               const float gearWeights[NUM_GEAR_SLOTS],
                                               const int gearTmplMob[NUM_GEAR_SLOTS]) {
-    if (!g_optEnabled || !g_optMobImpact) return 0;
+    if (!g_optEnabled) return 0;
     float delta = 0.0f;
-    if (hasPri) {
-        if (priCyclic) {
-            delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
-        } else {
-            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
-            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
-            delta -= eqMags * g_optMobPerPriMag;
+    if (g_optMobImpact) {
+        if (hasPri) {
+            if (priCyclic) {
+                delta -= (float)(priCount - BASELINE_SHELLS) * g_optMobPerShell;
+            } else {
+                int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+                float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+                delta -= eqMags * g_optMobPerPriMag;
+            }
         }
-    }
-    if (hasGl && nativeGlMax > 0) {
-        delta -= (float)(glCount - nativeGlMax) * g_optMobPerGl;
-    }
-    if (hasSec) {
-        if (secCyclic) {
-            delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
-        } else {
-            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
-            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
-            delta -= eqMags * g_optMobPerSecMag;
+        if (hasGl && nativeGlMax > 0) {
+            delta -= (float)(glCount - nativeGlMax) * g_optMobPerGl;
+        }
+        if (hasSec) {
+            if (secCyclic) {
+                delta -= (float)(secCount - BASELINE_SHELLS) * g_optMobPerShell;
+            } else {
+                int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+                float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+                delta -= eqMags * g_optMobPerSecMag;
+            }
         }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < NUM_GEAR_SLOTS; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
+                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
+                if (gearKinds[i] == GEAR_DRONE) {
+                    /* Heavy deployables (e.g. Deployable Barrier at -14% each) always scale their
+                     * native XML mobility penalty per extra unit carried, even when global Mobility
+                     * Impact is OFF, so carrying 6 barriers never pays only the weight of 1. */
+                    float tmplPerUnit = (tmplMob < 0) ? ((float)(-tmplMob) / (float)gearNative[i]) : 0.0f;
+                    float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
+                    float perItem = g_optMobImpact ? (gear_mob_per_item(GEAR_DRONE) * w) : 0.0f;
+                    float unitMob = (tmplPerUnit > perItem) ? tmplPerUnit : perItem;
+                    if (unitMob > 0.0001f && gearCounts[i] != gearNative[i]) {
+                        delta -= (float)(gearCounts[i] - gearNative[i]) * unitMob;
+                    }
+                    continue;
+                }
+                if (!g_optMobImpact) continue;
                 float perItem = gear_mob_per_item(gearKinds[i]);
                 if (perItem <= 0.0001f) continue;
                 float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
-                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
                 bool normalizePack = (gearKinds[i] == GEAR_HANDHELD) ||
                                      (gearKinds[i] == GEAR_EXPLOSIVE && tmplMob > -6);
                 if (normalizePack) {
@@ -1519,37 +1535,51 @@ static float compute_concealment_delta_for_loadout(bool hasPri, bool priCyclic, 
                                                    const float gearWeights[NUM_GEAR_SLOTS],
                                                    const int gearTmplMob[NUM_GEAR_SLOTS],
                                                    const float gearTmplConc[NUM_GEAR_SLOTS]) {
-    if (!g_optEnabled || !g_optConcealImpact) return 0.0f;
+    if (!g_optEnabled) return 0.0f;
     float delta = 0.0f;
-    if (hasPri) {
-        if (priCyclic) {
-            delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        } else {
-            int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
-            float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
-            delta -= eqMags * g_optConcealPerPriMag;
+    if (g_optConcealImpact) {
+        if (hasPri) {
+            if (priCyclic) {
+                delta -= (float)(priCount - BASELINE_SHELLS) * g_optConcealPerShell;
+            } else {
+                int ms = (priMagSize > 0) ? priMagSize : BASELINE_PRIMARY_REF_MAG;
+                float eqMags = (float)(priCount * ms - BASELINE_PRIMARY_ROUNDS) / (float)BASELINE_PRIMARY_REF_MAG;
+                delta -= eqMags * g_optConcealPerPriMag;
+            }
         }
-    }
-    if (hasGl && nativeGlMax > 0) {
-        delta -= (float)(glCount - nativeGlMax) * g_optConcealPerGl;
-    }
-    if (hasSec) {
-        if (secCyclic) {
-            delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
-        } else {
-            int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
-            float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
-            delta -= eqMags * g_optConcealPerSecMag;
+        if (hasGl && nativeGlMax > 0) {
+            delta -= (float)(glCount - nativeGlMax) * g_optConcealPerGl;
+        }
+        if (hasSec) {
+            if (secCyclic) {
+                delta -= (float)(secCount - BASELINE_SHELLS) * g_optConcealPerShell;
+            } else {
+                int ms = (secMagSize > 0) ? secMagSize : BASELINE_SECONDARY_REF_MAG;
+                float eqMags = (float)(secCount * ms - BASELINE_SECONDARY_ROUNDS) / (float)BASELINE_SECONDARY_REF_MAG;
+                delta -= eqMags * g_optConcealPerSecMag;
+            }
         }
     }
     if (gearKinds && gearNative && gearCounts) {
         for (int i = 0; i < NUM_GEAR_SLOTS; ++i) {
             if (gearKinds[i] != GEAR_NONE && gearNative[i] > 0) {
+                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
+                float tmplConc = gearTmplConc ? gearTmplConc[i] : 0.0f;
+                if (gearKinds[i] == GEAR_DRONE) {
+                    /* Scale native concealment penalty per extra deployable unit (e.g. Deployable Barrier -8 each). */
+                    float tmplConcPerUnit = (tmplConc < 0.0f) ? (-tmplConc / (float)gearNative[i]) : 0.0f;
+                    float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
+                    float perItem = g_optConcealImpact ? (gear_conceal_per_item(GEAR_DRONE) * w) : 0.0f;
+                    float unitConc = (tmplConcPerUnit > perItem) ? tmplConcPerUnit : perItem;
+                    if (unitConc > 0.0001f && gearCounts[i] != gearNative[i]) {
+                        delta -= (float)(gearCounts[i] - gearNative[i]) * unitConc;
+                    }
+                    continue;
+                }
+                if (!g_optConcealImpact) continue;
                 float perItem = gear_conceal_per_item(gearKinds[i]);
                 if (perItem <= 0.0001f) continue;
                 float w = (gearWeights && gearWeights[i] > 0.0f) ? gearWeights[i] : 1.0f;
-                int tmplMob = gearTmplMob ? gearTmplMob[i] : 0;
-                float tmplConc = gearTmplConc ? gearTmplConc[i] : 0.0f;
                 bool normalizePack = (gearKinds[i] == GEAR_HANDHELD) ||
                                      (gearKinds[i] == GEAR_EXPLOSIVE && tmplMob > -6);
                 if (normalizePack) {
